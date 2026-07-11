@@ -201,8 +201,16 @@ public class RNSharedElementTransition extends ViewGroup {
     // Get content
     RNSharedElementContent startContent = startItem.getContent();
     RNSharedElementContent endContent = endItem.getContent();
-    if ((mAnimation == RNSharedElementAnimation.MOVE) && (startContent == null) && (endContent != null)) {
-      startContent = endContent;
+    if (mAnimation == RNSharedElementAnimation.MOVE) {
+      if ((startContent == null) && (endContent != null)) {
+        startContent = endContent;
+      } else if ((startContent != null) && (endContent != null)) {
+        // Fly the higher-resolution content (usually the hero) so the clone is
+        // crisp at its largest and the landing swap is pixel-identical.
+        float startArea = startContent.size.width() * startContent.size.height();
+        float endArea = endContent.size.width() * endContent.size.height();
+        if (endArea > startArea) startContent = endContent;
+      }
     }
 
     // Determine starting scene that is currently visible to the user

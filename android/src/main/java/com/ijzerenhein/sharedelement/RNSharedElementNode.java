@@ -107,6 +107,7 @@ class RNSharedElementNode {
   void addHideRef() {
     mHideRefCount++;
     if (mHideRefCount == 1) {
+      if (mView == null) return;
       mHideAlpha = mView.getAlpha();
       mView.setAlpha(0);
     }

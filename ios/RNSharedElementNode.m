@@ -87,8 +87,13 @@ NSArray* _imageResolvers;
 
 - (void) updateResolvedSource:(BOOL)noReset
 {
+  // isParent: the source is our collapsable={false} wrapper; the element is its
+  // child. If Fabric flattening split the child into MULTIPLE sibling fragments
+  // inside the wrapper, resolving to firstObject would drop the hoisted content
+  // — fall back to the wrapper itself so style+content cover the whole subtree.
+  UIView* parentResolved = _sourceView.subviews.count == 1 ? _sourceView.subviews.firstObject : _sourceView;
   RNSharedElementNodeResolvedSource* resolvedSource = noReset
-  ? [RNSharedElementNode resolveSource:_isParent ? _sourceView.subviews.firstObject : _sourceView]
+  ? [RNSharedElementNode resolveSource:_isParent ? parentResolved : _sourceView]
   : [RNSharedElementNodeResolvedSource sourceWithView:nil];
   
   if ((_resolvedSource.view == resolvedSource.view) && (_resolvedSource.contentView == resolvedSource.contentView)) return;
@@ -293,24 +298,55 @@ NSArray* _imageResolvers;
     content = [[RNSharedElementContent alloc]initWithData:image type:RNSharedElementContentTypeRawImage insets:imageInsets];
   }
   else if (([NSStringFromClass(view.class) isEqualToString:@"RCTView"] ||
-            [NSStringFromClass(view.class) isEqualToString:@"RCTViewComponentView"]) && !view.subviews.count) {
+            [NSStringFromClass(view.class) isEqualToString:@"RCTViewComponentView"]) &&
+           !view.subviews.count && !view.layer.sublayers.count) {
+    // Style-only dummy: ONLY when the layer tree is empty too. Fabric renders
+    // some children (e.g. text) as sublayers rather than subviews, so a
+    // subviews-only check misroutes content-bearing views here and they fly
+    // as blank styled rects.
     UIView* dummyView = [[UIView alloc]init];
     content = [[RNSharedElementContent alloc]initWithData:dummyView type:RNSharedElementContentTypeSnapshotView insets:UIEdgeInsetsZero];
   }
   else {
-    UIView* snapshotView = [view snapshotViewAfterScreenUpdates:NO];
-    content = [[RNSharedElementContent alloc]initWithData:snapshotView type:RNSharedElementContentTypeSnapshotView insets:UIEdgeInsetsZero];
+    // Render the view hierarchy to a bitmap instead of using
+    // snapshotViewAfterScreenUpdates: — replicant views proved unreliable under
+    // Fabric (empty clones for views with children), they can't be re-rendered
+    // at other sizes without blurring, and move-mode can't blend two of them.
+    // A bitmap participates in the existing image pipeline: move-mode picks the
+    // higher-resolution of start/end (the hero render flies, so the landing is
+    // pixel-exact and crisp) and resize modes scale it correctly.
+    //
+    // The container's own background/border/shadow are stripped for the render
+    // and restored synchronously: the style layer of the transition draws those
+    // (interpolated per-frame), so baking them into the content would
+    // double-render them mid-flight. The mutation never reaches the screen —
+    // it is reverted before the current CATransaction commits.
+    CALayer* layer = view.layer;
+    CGColorRef savedBackground = CGColorRetain(layer.backgroundColor);
+    CGFloat savedBorderWidth = layer.borderWidth;
+    float savedShadowOpacity = layer.shadowOpacity;
+    layer.backgroundColor = nil;
+    layer.borderWidth = 0.0f;
+    layer.shadowOpacity = 0.0f;
+
+    UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.opaque = NO;
+    UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
+    UIImage* image = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull rendererContext) {
+      // renderInContext: draws the CALayer model tree synchronously (text
+      // glyphs, image layers, nested views) with no render-server round-trip.
+      // drawViewHierarchyInRect:NO returns blank images for Fabric component
+      // views (and :YES causes on-screen artifacts — original upstream note).
+      [layer renderInContext:rendererContext.CGContext];
+    }];
+
+    layer.backgroundColor = savedBackground;
+    layer.borderWidth = savedBorderWidth;
+    layer.shadowOpacity = savedShadowOpacity;
+    CGColorRelease(savedBackground);
+
+    content = [[RNSharedElementContent alloc]initWithData:image type:RNSharedElementContentTypeSnapshotImage insets:UIEdgeInsetsZero];
   }
-  /*else {
-   NSLog(@"drawViewHierarchyInRect: bounds: %@", NSStringFromCGRect(bounds));
-   UIGraphicsBeginImageContextWithOptions(bounds.size, NO, 0.0f);
-   BOOL res = [view drawViewHierarchyInRect:bounds afterScreenUpdates:NO]; // NEVER USE YES, IT CREATED VISUAL ARTEFACTS ON THE CREEN
-   UIImage* image = res ? UIGraphicsGetImageFromCurrentImageContext() : nil;
-   UIGraphicsEndImageContext();
-   NSLog(@"drawViewHierarchyInRect: RESULT: %li", res);
-   content = image;
-   contentType = RNSharedElementContentTypeSnapshotImage;
-   }*/
   
   // If the content could not be obtained, then try again later
   if (content == nil || content.data == nil) {

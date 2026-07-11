@@ -7,6 +7,9 @@ import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.Canvas;
 import android.graphics.Path;
+import android.graphics.Bitmap;
+import android.graphics.RectF;
+import android.graphics.Paint;
 import android.graphics.Outline;
 import android.graphics.PixelFormat;
 import android.graphics.ColorFilter;
@@ -57,6 +60,11 @@ class RNSharedElementDrawable extends Drawable {
   private float mPosition = 0;
   private int mAlpha = 255;
   private Path mPathForBorderRadiusOutline = null;
+  private Path mContentClipPath = null;
+  private final RectF mContentRectF = new RectF();
+  private Bitmap mContentBitmap = null;
+  private View mContentBitmapView = null;
+  private final Paint mContentPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
 
   public RNSharedElementDrawable(ThemedReactContext context) {
     mContext = context;
@@ -113,7 +121,9 @@ class RNSharedElementDrawable extends Drawable {
                           | RNSharedElementStyle.PROP_BACKGROUND_COLOR)) != 0;
           break;
         case GENERIC:
-          // nop
+          invalidated = (mStyle.compare(style) &
+                  (RNSharedElementStyle.PROP_BORDER
+                          | RNSharedElementStyle.PROP_BACKGROUND_COLOR)) != 0;
           break;
       }
     }
@@ -334,7 +344,49 @@ class RNSharedElementDrawable extends Drawable {
   }
 
   private void drawGenericView(Canvas canvas) {
-    mContent.view.draw(canvas);
+    View view = mContent.view;
+
+    // Cache a content-only rasterization of the source view at its natural
+    // size. The container background/border are suppressed during capture —
+    // the style pass below re-draws those interpolated per frame, so baking
+    // them in would double-render the border and freeze the corner radius.
+    if (((mContentBitmap == null) || (mContentBitmapView != view))
+            && (view.getWidth() > 0) && (view.getHeight() > 0)) {
+      Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+      Canvas bitmapCanvas = new Canvas(bitmap);
+      Drawable background = view.getBackground();
+      if (background != null) background.setAlpha(0);
+      view.draw(bitmapCanvas);
+      if (background != null) background.setAlpha(255);
+      mContentBitmap = bitmap;
+      mContentBitmapView = view;
+    }
+
+    // Interpolated container style (background, border, corner radius)
+    drawPlainView(canvas);
+
+    // Content scaled into the interpolated bounds, clipped by the interpolated
+    // corner radius (radii are in PIXELS here, matching the canvas space)
+    if (mContentBitmap != null) {
+      RNSharedElementStyle style = mStyle;
+      mContentRectF.set(getBounds());
+      if (mContentClipPath == null) mContentClipPath = new Path();
+      mContentClipPath.reset();
+      mContentClipPath.addRoundRect(
+              mContentRectF,
+              new float[]{
+                      style.borderTopLeftRadius, style.borderTopLeftRadius,
+                      style.borderTopRightRadius, style.borderTopRightRadius,
+                      style.borderBottomRightRadius, style.borderBottomRightRadius,
+                      style.borderBottomLeftRadius, style.borderBottomLeftRadius
+              },
+              Path.Direction.CW
+      );
+      int saveCount = canvas.save();
+      canvas.clipPath(mContentClipPath);
+      canvas.drawBitmap(mContentBitmap, null, mContentRectF, mContentPaint);
+      canvas.restoreToCount(saveCount);
+    }
   }
 
   /*private void drawGenericScaledCanvas(Canvas canvas) {

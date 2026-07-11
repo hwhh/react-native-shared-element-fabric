@@ -52,8 +52,12 @@ class RNSharedElementView extends View {
     // interpolated width/height so drawPlainView re-rasterizes the rounded background
     // and border at getBounds() each frame — keeping corners circular and the border
     // uniform, matching iOS and the Android image path.
-    boolean useGPUScaling = (resize != RNSharedElementResize.CLIP) &&
-            (viewType == RNSharedElementDrawable.ViewType.GENERIC);
+    // No view type uses the GPU (hardware-layer) scaling fast-path any more.
+    // GENERIC used to, but a once-rasterized clone scaled with setScaleX/Y
+    // freezes the corner radius at its source value (radius pops at handoff)
+    // and blurs content; GENERIC now re-draws per frame at the interpolated
+    // size with an interpolated radius clip, like PLAIN and the image paths.
+    boolean useGPUScaling = false;
 
     // Update layer type
     if (mViewType != viewType) {

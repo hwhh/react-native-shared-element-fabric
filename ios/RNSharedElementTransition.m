@@ -226,9 +226,13 @@
   if ((content.type == RNSharedElementContentTypeSnapshotImage) || (content.type == RNSharedElementContentTypeRawImage)) {
     UIImage* image = (UIImage*) content.data;
     if (_animation == RNSharedElementAnimationMove) {
-      if (_primaryImageView.image == nil) {
-        [self updateViewWithImage:_primaryImageView image:image];
-      } else if ((image.size.width * image.size.height) > (_primaryImageView.image.size.width * _primaryImageView.image.size.height)) {
+      // Compare true pixel areas (points x scale) so a @3x local asset beats a
+      // @1x network image and the hero-size snapshot beats the tile-size one —
+      // the higher-resolution content flies, landing crisp.
+      CGFloat newArea = image.size.width * image.scale * image.size.height * image.scale;
+      UIImage* current = _primaryImageView.image;
+      CGFloat currentArea = current ? current.size.width * current.scale * current.size.height * current.scale : -1.0f;
+      if (newArea > currentArea) {
         [self updateViewWithImage:_primaryImageView image:image];
       }
     } else {
@@ -668,7 +672,13 @@
       // larger lower layer poking past the top.
       CGFloat crossFade = MIN(MAX(_nodePosition, 0.0f), 1.0f);
       BOOL convergingSizes = (_resize == RNSharedElementResizeAuto) || (_resize == RNSharedElementResizeStretch);
-      contentView1.layer.opacity = convergingSizes ? 1.0f : (1.0f - crossFade);
+      // The keep-bottom-opaque dissolve is only correct for fully-opaque raster
+      // content (photos). Snapshot bitmaps carry alpha (their container styles
+      // are stripped and drawn by the style layer instead), where an opaque
+      // bottom layer would double-expose glyphs through the fading top — use
+      // the complementary fade for those.
+      BOOL opaqueContent = (startItem.content && startItem.content.type == RNSharedElementContentTypeRawImage);
+      contentView1.layer.opacity = (convergingSizes && opaqueContent) ? 1.0f : (1.0f - crossFade);
       contentView2.layer.opacity = crossFade;
     }
   }
