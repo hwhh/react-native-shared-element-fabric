@@ -1,3 +1,84 @@
+# Changelog
+
+All notable changes to this fork are documented here. This project adheres to
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Entries below the
+`0.9.0-rc0` heading are inherited from upstream
+[react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
+
+## [0.9.0-rc0] - Unreleased — New Architecture (Fabric) fork
+
+First release of the New Architecture fork of the native primitive. Proven
+working on Expo SDK 57 / React Native 0.86 / New Architecture, on **both** iOS and
+Android, driving the shared element directly with `Animated` — the element flies,
+resizes, and cross-fades with correct rounded corners.
+
+Public API is unchanged from upstream: `<SharedElement>`,
+`<SharedElementTransition>`, `nodeFromRef`.
+
+### Added
+
+- **Fabric / TurboModule / codegen port.** Ported `<SharedElementTransition>` to a
+  Fabric native component and moved the native module onto the TurboModule /
+  codegen pipeline. Codegen spec name is `RNSharedElementSpec`
+  (`codegenConfig`). The package's `"react-native"` field points at `src` so
+  Metro bundles the **typed** codegen spec — shipping only the `tsc`-compiled
+  spec strips the types and the Fabric view config cannot be generated. Do not
+  repoint this at the compiled output.
+- **iOS Fabric view-tag resolution.** Source views are now resolved under Fabric via
+  the `UIView.tag` stamped by `RCTComponentViewRegistry`, because `RCTBridgeProxy`
+  exposes no surface presenter under bridgeless.
+- **Android new-architecture view manager + `resolveView`.** Collapsed the former
+  old-arch/new-arch dual code paths down to the New Architecture manager and
+  resolve views through `resolveView`.
+
+### Changed
+
+- **True cross-dissolve.** Reworked the fade so source and target genuinely
+  cross-dissolve through the transition, replacing the previous
+  fade-out-then-fade-in.
+
+### Fixed
+
+- **Codegen spec imports `codegenNativeComponent` from the `react-native` root.**
+  RN 0.86 re-exports it there and the codegen parser accepts the named root import
+  (the pattern `react-native-screens` uses), so the spec no longer triggers RN's
+  deep-import deprecation warning. (The deep
+  `react-native/Libraries/Utilities/codegenNativeComponent` import still works but
+  is deprecated on 0.86.)
+- **`drawPlainView` pixel/dip corner-radius fix.** `drawPlainView` was mixing pixel
+  and dip units when computing the corner radius, producing wrong rounded corners
+  at non-1x densities. Radii are now computed in consistent units so rounded
+  corners match the source/target across densities.
+- **iOS transition view sizing.** The native transition view must be rendered with
+  `style={StyleSheet.absoluteFill}`; without it Fabric sizes the view `0x0` and
+  nothing is drawn.
+
+### Performance
+
+- **iOS:** removed the per-frame offscreen mask pass that re-rendered a mask layer
+  on every animation frame.
+- Deduplicate scenes so a shared element is not resolved/drawn more than once per
+  transition.
+- Tear down the resolve **retry loop** on completion/unmount instead of leaving it
+  spinning after the transition ends.
+
+### Compatibility / requirements
+
+- **Requires the New Architecture (Fabric).** The code still compiles on the old
+  architecture behind `#ifdef`, but the old architecture is unsupported on
+  RN 0.86 (it has been removed there).
+- iOS deployment target **15.1**; **C++20**.
+- Peers: `react`, `react-native`.
+
+### Fork notes (maintainers)
+
+- Android must fully recompile the `file:`-symlinked library with a Gradle
+  **clean** — the build cache misses content changes behind a symlink. Dev-loop
+  note, not a consumer concern.
+
+---
+
 # [0.8.9](https://github.com/IjzerenHein/react-native-shared-element/compare/v0.8.8...v0.8.9) (2023-11-17)
 
 ### Bug Fixes

@@ -50,7 +50,33 @@
       BOOL isUIColor = [[NSString stringWithUTF8String:propertyAttrs] containsString:@"UIColor"];
       _borderColor = rctView.borderColor ? (isUIColor ? (UIColor*) rctView.borderColor : [UIColor colorWithCGColor:(CGColorRef) rctView.borderColor]) : [UIColor clearColor];
       
-    } else {
+    }
+#ifdef RCT_NEW_ARCH_ENABLED
+    else if ([NSStringFromClass(view.class) isEqualToString:@"RCTViewComponentView"]) {
+      // Fabric views are not RCTView subclasses and don't expose RCTViewProps
+      // here; read fill + border + per-corner radii from the view/layer instead.
+      // Without this, <View>/<Image> shared elements animate with a uniform
+      // radius AND — critically — no background, so the flying clone is blank.
+      _backgroundColor = view.backgroundColor
+        ? view.backgroundColor
+        : (layer.backgroundColor ? [UIColor colorWithCGColor:layer.backgroundColor] : [UIColor clearColor]);
+      _borderColor = layer.borderColor ? [UIColor colorWithCGColor:layer.borderColor] : [UIColor clearColor];
+      _borderWidth = layer.borderWidth >= 0.0f ? layer.borderWidth : 0.0f;
+      _cornerRadii = [RNSharedElementCornerRadii new];
+      CGFloat radius = layer.cornerRadius;
+      CACornerMask corners = layer.maskedCorners;
+      CACornerMask allCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+      if (corners == 0 || corners == allCorners) {
+        [_cornerRadii setRadius:radius corner:RNSharedElementCornerAll];
+      } else {
+        [_cornerRadii setRadius:(corners & kCALayerMinXMinYCorner) ? radius : 0.0f corner:RNSharedElementCornerTopLeft];
+        [_cornerRadii setRadius:(corners & kCALayerMaxXMinYCorner) ? radius : 0.0f corner:RNSharedElementCornerTopRight];
+        [_cornerRadii setRadius:(corners & kCALayerMinXMaxYCorner) ? radius : 0.0f corner:RNSharedElementCornerBottomLeft];
+        [_cornerRadii setRadius:(corners & kCALayerMaxXMaxYCorner) ? radius : 0.0f corner:RNSharedElementCornerBottomRight];
+      }
+    }
+#endif
+    else {
       _cornerRadii = [RNSharedElementCornerRadii new];
       [_cornerRadii setRadius:layer.cornerRadius corner:RNSharedElementCornerAll];
     }

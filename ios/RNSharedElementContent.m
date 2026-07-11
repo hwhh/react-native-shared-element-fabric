@@ -24,6 +24,9 @@
   return (
           [view isKindOfClass:[UIImageView class]] ||
           [className isEqualToString:@"RCTImageView"] ||
+          // Fabric image component. Its inner UIImageView is the first subview,
+          // which -imageViewFromView: descends into below.
+          [className isEqualToString:@"RCTImageComponentView"] ||
           [className isEqualToString:@"ExpoImage.ImageView"]
           );
 }

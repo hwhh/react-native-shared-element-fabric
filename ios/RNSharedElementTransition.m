@@ -29,6 +29,7 @@
   UIView* _innerClipView;
   UIImageView* _primaryImageView;
   UIImageView* _secondaryImageView;
+  CALayer* _clipMaskLayer;
   BOOL _reactFrameSet;
   BOOL _initialLayoutPassCompleted;
   int _initialVisibleAncestorIndex;
@@ -65,6 +66,13 @@
     
     _primaryImageView = [self createImageView];
     _secondaryImageView = [self createImageView];
+
+    // Single reusable clip mask, created once. Assigned to self.layer.mask only
+    // when parent/scrollview clipping is actually needed; only its .frame is
+    // mutated per-frame (see -updateStyle). Avoids a per-frame CALayer alloc and,
+    // more importantly, the offscreen compositing pass a non-nil mask forces.
+    _clipMaskLayer = [[CALayer alloc] init];
+    _clipMaskLayer.backgroundColor = [UIColor whiteColor].CGColor;
   }
   
   return self;
@@ -167,16 +175,32 @@
   }
 }
 
-- (void) didSetProps:(NSArray<NSString *> *)changedProps
+- (void) hostDidFinalizeProps
 {
   for (RNSharedElementTransitionItem* item in _items) {
     if (_initialLayoutPassCompleted && item.needsLayout) {
       item.needsLayout = NO;
       [item.node requestStyle:self];
     }
+    // Nodes can be assigned AFTER the one-time initial-layout content fetch in
+    // -hostBoundsDidChange: (under Fabric the source view often mounts a frame
+    // later than the transition, so the node resolves on a subsequent
+    // updateProps). Without this, late nodes get their style but never their
+    // content, and the flying clone renders blank. Mirror the initial-pass block.
+    if (_initialLayoutPassCompleted && item.needsContent) {
+      item.needsContent = NO;
+      [item.node requestContent:self];
+    }
   }
   [self updateNodeVisibility];
 }
+
+#ifndef RCT_NEW_ARCH_ENABLED
+- (void) didSetProps:(NSArray<NSString *> *)changedProps
+{
+  [self hostDidFinalizeProps];
+}
+#endif
 
 - (void)updateViewWithImage:(UIImageView*)view image:(UIImage *)image
 {
@@ -387,11 +411,11 @@
         @"contentHeight": @(contentLayout.size.height),
     },
     @"contentType": item.content ? item.content.typeName : @"none",
+    // FROZEN CONTRACT: MeasureEvent.style is singular `borderRadius` (Double).
+    // We surface the representative (top-left) corner radius; the internal
+    // per-corner radii are used only inside native interpolation.
     @"style": @{
-        @"borderTopLeftRadius": @(cornerRadii.topLeftHorizontal),
-        @"borderTopRightRadius": @(cornerRadii.topRightHorizontal),
-        @"borderBottomLeftRadius": @(cornerRadii.bottomLeftHorizontal),
-        @"borderBotomRightRadius": @(cornerRadii.bottomRightHorizontal)
+        @"borderRadius": @(cornerRadii.topLeftHorizontal)
     }
   };
   self.onMeasureNode(eventData);
@@ -463,7 +487,10 @@
   
   // Update frame
   CGRect parentBounds = self.superview.bounds;
-  [super reactSetFrame:parentBounds];
+  // NOTE: On old arch this used [super reactSetFrame:] (UIView+React). Setting
+  // the frame directly is arch-neutral and byte-for-byte equivalent here: the
+  // view always occupies the full bounds of its overlay superview.
+  self.frame = parentBounds;
   
   // Update clipping mask (handles scrollview/parent clipping)
   // This kind of clipping is performed at the top level.
@@ -471,15 +498,27 @@
   CGFloat clipTop = interpolatedClipInsets.top != 0.0f ? interpolatedClipInsets.top + interpolatedLayout.origin.y : 0.0f;
   CGFloat clipBottom = interpolatedClipInsets.bottom != 0.0f ? parentBounds.size.height - (interpolatedLayout.origin.y + interpolatedLayout.size.height) + interpolatedClipInsets.bottom : 0.0f;
   CGFloat clipRight = interpolatedClipInsets.right != 0.0f ? parentBounds.size.width - (interpolatedLayout.origin.x + interpolatedLayout.size.width) + interpolatedClipInsets.right : 0.0f;
-  CGRect clipFrame = CGRectMake(
-                                clipLeft,
-                                clipTop,
-                                parentBounds.size.width - clipLeft - clipRight,
-                                parentBounds.size.height - clipTop - clipBottom);
-  CALayer *maskLayer = [[CALayer alloc] init];
-  maskLayer.backgroundColor = [UIColor whiteColor].CGColor;
-  maskLayer.frame = clipFrame;
-  self.layer.mask = maskLayer;
+
+  // Only pay for a mask when clipping is actually needed. In the common
+  // card->hero flight (element fully visible, no scrollview clipping) all four
+  // clip components are 0, so the mask would cover everything and clip nothing
+  // while still forcing a full-screen offscreen compositing pass every frame.
+  // Skip it entirely in that case; otherwise reuse the single ivar mask and
+  // update only its frame inside a no-implicit-animation transaction.
+  if (clipLeft != 0.0f || clipTop != 0.0f || clipBottom != 0.0f || clipRight != 0.0f) {
+    CGRect clipFrame = CGRectMake(
+                                  clipLeft,
+                                  clipTop,
+                                  parentBounds.size.width - clipLeft - clipRight,
+                                  parentBounds.size.height - clipTop - clipBottom);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _clipMaskLayer.frame = clipFrame;
+    if (self.layer.mask != _clipMaskLayer) self.layer.mask = _clipMaskLayer;
+    [CATransaction commit];
+  } else if (self.layer.mask != nil) {
+    self.layer.mask = nil;
+  }
   
   // Update outer style view. This view has all styles such as border-color,
   // background color, and shadow. Because of the shadow, the view itsself
@@ -500,7 +539,7 @@
   UIView* contentView1 = (startItem.content && startItem.content.type == RNSharedElementContentTypeSnapshotView) ? startItem.content.data : _primaryImageView;
   if (contentView1.superview != _innerClipView) [_innerClipView addSubview:contentView1];
   if (_animation == RNSharedElementAnimationMove) {
-    
+
     // In case of move, we correctly calculate the content-frame
     // and interpolate between the start- and end-state, assuming
     // that the start- and end-content (image) has the same aspect-ratio
@@ -529,7 +568,11 @@
         // Nothing to do
         break;
       case RNSharedElementResizeStretch:
-        // TODO
+        // Stretch the content to fully fill the interpolated frame (distorting
+        // aspect-ratio as needed). Without this, 'stretch' silently behaved
+        // identically to 'auto'.
+        startInterpolatedContentLayout.size = interpolatedLayout.size;
+        endInterpolatedContentLayout.size = interpolatedLayout.size;
         break;
       case RNSharedElementResizeClip:
       case RNSharedElementResizeNone:
@@ -615,9 +658,18 @@
       contentView2.layer.opacity = 0.0f;
     }
     else {
-      // Cross-fade
-      contentView1.layer.opacity = 1.0f - MIN(MAX(_nodePosition, 0.0f), 1.0f);
-      contentView2.layer.opacity = MIN(MAX(_nodePosition, 0.0f), 1.0f);
+      // Cross-fade. A naive complementary fade (both layers semi-transparent)
+      // dips composited coverage to ~0.75 at the midpoint, letting the
+      // background bleed through. When both content views converge to the same
+      // interpolated region (auto/stretch), do a true cross-dissolve instead:
+      // keep the lower layer fully opaque and fade only the top over it, so
+      // coverage stays ~1 throughout. For resize none/clip the two content
+      // sizes can differ, so fall back to the complementary fade to avoid the
+      // larger lower layer poking past the top.
+      CGFloat crossFade = MIN(MAX(_nodePosition, 0.0f), 1.0f);
+      BOOL convergingSizes = (_resize == RNSharedElementResizeAuto) || (_resize == RNSharedElementResizeStretch);
+      contentView1.layer.opacity = convergingSizes ? 1.0f : (1.0f - crossFade);
+      contentView2.layer.opacity = crossFade;
     }
   }
   
@@ -644,13 +696,13 @@
   }
 }
 
-- (void) reactSetFrame:(CGRect)frame
+- (void) hostBoundsDidChange:(CGRect)bounds
 {
   // Only after the frame bounds have been set by the RN layout-system
   // we schedule a layout-fetch to run after these updates to ensure
   // that Yoga/UIManager has finished the initial layout pass.
   if (_reactFrameSet == NO) {
-    //NSLog(@"reactSetFrame: %@", NSStringFromCGRect(frame));
+    //NSLog(@"hostBoundsDidChange: %@", NSStringFromCGRect(bounds));
     _reactFrameSet = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
       for (RNSharedElementTransitionItem* item in self->_items) {
@@ -668,11 +720,18 @@
       [self updateNodeVisibility];
     });
   }
-  
+
   // When react attempts to change the frame on this view,
   // override that and apply our own measured frame and styles
   [self updateStyle];
   [self updateNodeVisibility];
 }
+
+#ifndef RCT_NEW_ARCH_ENABLED
+- (void) reactSetFrame:(CGRect)frame
+{
+  [self hostBoundsDidChange:frame];
+}
+#endif
 
 @end

@@ -16,7 +16,12 @@ import android.widget.ImageView;
 import android.content.Context;
 
 import com.facebook.react.bridge.Callback;
+import com.facebook.react.bridge.ReactContext;
 import com.facebook.react.bridge.ReadableMap;
+import com.facebook.react.bridge.UIManager;
+import com.facebook.react.uimanager.IllegalViewOperationException;
+import com.facebook.react.uimanager.UIManagerHelper;
+import com.facebook.react.uimanager.common.ViewUtil;
 
 import com.facebook.imagepipeline.image.ImageInfo;
 import com.facebook.drawee.view.GenericDraweeView;
@@ -32,6 +37,7 @@ class RNSharedElementNode {
   static private final String LOG_TAG = "RNSharedElementNode";
 
   private final Context mContext;
+  @Nullable private final ReactContext mReactContext;
   private final int mReactTag;
   private View mView;
   private View mAncestorView;
@@ -50,6 +56,11 @@ class RNSharedElementNode {
   private Handler mRetryHandler;
 
   RNSharedElementNode(Context context, int reactTag, View view, boolean isParent, View ancestorView, ReadableMap styleConfig) {
+    this(context, null, reactTag, view, isParent, ancestorView, styleConfig);
+  }
+
+  RNSharedElementNode(Context context, @Nullable ReactContext reactContext, int reactTag, View view, boolean isParent, View ancestorView, ReadableMap styleConfig) {
+    mReactContext = reactContext;
     mReactTag = reactTag;
     mView = view;
     mAncestorView = ancestorView;
@@ -144,8 +155,18 @@ class RNSharedElementNode {
 
   View getResolvedView() {
     if (mResolvedView != null) return mResolvedView;
+    // Fabric mount-race: under the New Architecture the view may not have been
+    // mounted when this node was created (mView == null). Re-resolve it from the
+    // react tag until it appears; the retry loop drives repeated calls here.
+    // Mirrors the iOS nil-retry fix.
+    if (mView == null) {
+      mView = resolveViewFromTag();
+      if (mView == null) return null;
+    }
     View view = mView;
     if (mIsParent) {
+      // Null-/type-guard: mView may not be a ViewGroup during a partial mount.
+      if (!(mView instanceof ViewGroup)) return null;
       int childCount = ((ViewGroup) mView).getChildCount();
       if (childCount == 1) {
         view = ((ViewGroup) mView).getChildAt(0);
@@ -156,6 +177,35 @@ class RNSharedElementNode {
     }
     mResolvedView = RNSharedElementNode.resolveView(view, mResolveStyle);
     return mResolvedView;
+  }
+
+  /**
+   * Re-resolve the underlying view from its react tag through the Fabric mounting
+   * layer. Returns null when the view is not (yet) mounted, which the retry loop
+   * tolerates and recovers from.
+   */
+  @Nullable
+  private View resolveViewFromTag() {
+    if (mReactContext == null || mReactTag <= 0) return null;
+    try {
+      UIManager uiManager = UIManagerHelper.getUIManager(mReactContext, ViewUtil.getUIManagerType(mReactTag));
+      if (uiManager == null) return null;
+      return uiManager.resolveView(mReactTag);
+    } catch (IllegalViewOperationException e) {
+      return null;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /**
+   * Heal a de-duplicated node that was first acquired before its view/ancestor
+   * were mounted. A later prop application supplies the now-mounted views, so
+   * fill in any slot that is still null without disturbing already-resolved ones.
+   */
+  void resolveOnMount(@Nullable View view, @Nullable View ancestorView) {
+    if (mView == null && view != null) mView = view;
+    if (mAncestorView == null && ancestorView != null) mAncestorView = ancestorView;
   }
 
   void requestStyle(Callback callback) {

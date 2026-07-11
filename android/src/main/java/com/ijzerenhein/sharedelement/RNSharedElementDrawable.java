@@ -18,6 +18,7 @@ import com.facebook.react.views.view.ReactViewGroup;
 import com.facebook.react.uimanager.BackgroundStyleApplicator;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.uimanager.LengthPercentage;
+import com.facebook.react.uimanager.PixelUtil;
 import com.facebook.react.uimanager.LengthPercentageType;
 import com.facebook.react.uimanager.style.BorderRadiusProp;
 import com.facebook.react.uimanager.style.LogicalEdge;
@@ -310,14 +311,21 @@ class RNSharedElementDrawable extends Drawable {
     // Update background color
     BackgroundStyleApplicator.setBackgroundColor(mView, style.backgroundColor);
 
-    // Update border
+    // Update border. NOTE: our RNSharedElementStyle stores radii/width in PIXELS
+    // (PixelUtil.toPixelFromDIP when parsed), but BackgroundStyleApplicator's
+    // LengthPercentage(POINT) / setBorderWidth expect density-independent POINTS
+    // and re-multiply by the display density when resolving. Passing pixels here
+    // triple-counts density (e.g. an 86px radius becomes ~258px -> clamped to a
+    // full circle mid-flight). Convert back to points so the drawn radius matches
+    // the interpolated geometry (and the real settled view). Fixes the mid-flight
+    // "circle"/over-rounded corners on Android.
     BackgroundStyleApplicator.setBorderStyle(mView, BorderStyle.fromString(style.borderStyle));
     BackgroundStyleApplicator.setBorderColor(mView, LogicalEdge.ALL, style.borderColor);
-    BackgroundStyleApplicator.setBorderWidth(mView, LogicalEdge.ALL, style.borderWidth / 2f);
-    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_TOP_LEFT_RADIUS, new LengthPercentage(style.borderTopLeftRadius, LengthPercentageType.POINT));
-    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_TOP_RIGHT_RADIUS, new LengthPercentage(style.borderTopRightRadius, LengthPercentageType.POINT));
-    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_BOTTOM_RIGHT_RADIUS, new LengthPercentage(style.borderBottomRightRadius, LengthPercentageType.POINT));
-    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_BOTTOM_LEFT_RADIUS, new LengthPercentage(style.borderBottomLeftRadius, LengthPercentageType.POINT));
+    BackgroundStyleApplicator.setBorderWidth(mView, LogicalEdge.ALL, PixelUtil.toDIPFromPixel(style.borderWidth));
+    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_TOP_LEFT_RADIUS, new LengthPercentage(PixelUtil.toDIPFromPixel(style.borderTopLeftRadius), LengthPercentageType.POINT));
+    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_TOP_RIGHT_RADIUS, new LengthPercentage(PixelUtil.toDIPFromPixel(style.borderTopRightRadius), LengthPercentageType.POINT));
+    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_BOTTOM_RIGHT_RADIUS, new LengthPercentage(PixelUtil.toDIPFromPixel(style.borderBottomRightRadius), LengthPercentageType.POINT));
+    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_BOTTOM_LEFT_RADIUS, new LengthPercentage(PixelUtil.toDIPFromPixel(style.borderBottomLeftRadius), LengthPercentageType.POINT));
 
     // Draw!
     Drawable drawable = mView.getBackground();

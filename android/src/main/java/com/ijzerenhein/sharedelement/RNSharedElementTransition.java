@@ -17,7 +17,8 @@ import com.facebook.react.bridge.ReactContext;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.uimanager.PixelUtil;
 import com.facebook.react.uimanager.ThemedReactContext;
-import com.facebook.react.uimanager.events.RCTEventEmitter;
+import com.facebook.react.uimanager.UIManagerHelper;
+import com.facebook.react.uimanager.events.EventDispatcher;
 
 public class RNSharedElementTransition extends ViewGroup {
   // static private final String LOG_TAG = "RNSharedElementTransition";
@@ -47,6 +48,12 @@ public class RNSharedElementTransition extends ViewGroup {
   private boolean mInitialNodePositionSet = false;
   private final ArrayList<RNSharedElementTransitionItem> mItems = new ArrayList<>();
   private final int[] mParentOffset = new int[2];
+  // Reusable scratch rects, mutated and fully consumed within a single updateLayout
+  // pass, to avoid per-frame heap allocations during the (per-frame) animation.
+  private final RectF mStartClipInsets = new RectF();
+  private final RectF mEndClipInsets = new RectF();
+  private final RectF mInterpolatedClipInsets = new RectF();
+  private final RectF mParentLayout = new RectF();
   private boolean mRequiresClipping = false;
   private final RNSharedElementView mStartView;
   private final RNSharedElementView mEndView;
@@ -223,9 +230,9 @@ public class RNSharedElementTransition extends ViewGroup {
 
     // Get clipped areas
     RectF startClippedLayout = RNSharedElementStyle.normalizeLayout(startCompensate, (startStyle != null) ? startItem.getClippedLayout() : RNSharedElementStyle.EMPTY_RECTF, startStyle, mParentOffset);
-    RectF startClipInsets = getClipInsets(startLayout, startClippedLayout);
+    RectF startClipInsets = getClipInsets(mStartClipInsets, startLayout, startClippedLayout);
     RectF endClippedLayout = RNSharedElementStyle.normalizeLayout(endCompensate, (endStyle != null) ? endItem.getClippedLayout() : RNSharedElementStyle.EMPTY_RECTF, endStyle, mParentOffset);
-    RectF endClipInsets = getClipInsets(endLayout, endClippedLayout);
+    RectF endClipInsets = getClipInsets(mEndClipInsets, endLayout, endClippedLayout);
 
     // Get interpolated layout
     RectF interpolatedLayout;
@@ -233,7 +240,7 @@ public class RNSharedElementTransition extends ViewGroup {
     RNSharedElementStyle interpolatedStyle;
     if ((startStyle != null) && (endStyle != null)) {
       interpolatedLayout = RNSharedElementStyle.getInterpolatedLayout(startLayout, endLayout, mNodePosition);
-      interpolatedClipInsets = getInterpolatedClipInsets(interpolatedLayout, startClipInsets, startClippedLayout, endClipInsets, endClippedLayout, mNodePosition);
+      interpolatedClipInsets = getInterpolatedClipInsets(mInterpolatedClipInsets, interpolatedLayout, startClipInsets, startClippedLayout, endClipInsets, endClippedLayout, mNodePosition);
       interpolatedStyle = RNSharedElementStyle.getInterpolatedStyle(startStyle, startLayout, endStyle, endLayout, mNodePosition);
     } else if (startStyle != null) {
       interpolatedLayout = startLayout;
@@ -250,16 +257,16 @@ public class RNSharedElementTransition extends ViewGroup {
     }
 
     // Calculate outer frame rect. Apply clipping insets if needed
-    RectF parentLayout;
+    RectF parentLayout = mParentLayout;
     if (interpolatedClipInsets.left > 0.0f || interpolatedClipInsets.top > 0.0f || interpolatedClipInsets.right > 0.0f || interpolatedClipInsets.bottom > 0.0f) {
-      parentLayout = new RectF(interpolatedLayout);
+      parentLayout.set(interpolatedLayout);
       parentLayout.left += interpolatedClipInsets.left;
       parentLayout.top += interpolatedClipInsets.top;
       parentLayout.right -= interpolatedClipInsets.right;
       parentLayout.bottom -= interpolatedClipInsets.bottom;
       mRequiresClipping = true;
     } else {
-      parentLayout = new RectF(startLayout);
+      parentLayout.set(startLayout);
       parentLayout.union(endLayout);
       mRequiresClipping = false;
     }
@@ -340,10 +347,16 @@ public class RNSharedElementTransition extends ViewGroup {
       // a "grayish" appearance. The following code tries to reduce that visual artefact.
       if (interpolatedStyle.elevation > 0) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-          mStartView.setOutlineAmbientShadowColor(Color.argb(startAlpha, 0, 0, 0));
-          mStartView.setOutlineSpotShadowColor(Color.argb(startAlpha, 0, 0, 0));
-          mEndView.setOutlineAmbientShadowColor(Color.argb(endAlpha, 0, 0, 0));
-          mEndView.setOutlineSpotShadowColor(Color.argb(endAlpha, 0, 0, 0));
+          // Color.argb here binds the (int alpha, int r, int g, int b) overload
+          // (the 0,0,0 literals are ints), so the 0..1 float alpha must be scaled
+          // to 0..255 — passing the raw float widens to 0/1 and collapses the
+          // shadow fade to fully transparent for the whole flight.
+          int startShadowAlpha = Math.round(startAlpha * 255.0f);
+          int endShadowAlpha = Math.round(endAlpha * 255.0f);
+          mStartView.setOutlineAmbientShadowColor(Color.argb(startShadowAlpha, 0, 0, 0));
+          mStartView.setOutlineSpotShadowColor(Color.argb(startShadowAlpha, 0, 0, 0));
+          mEndView.setOutlineAmbientShadowColor(Color.argb(endShadowAlpha, 0, 0, 0));
+          mEndView.setOutlineSpotShadowColor(Color.argb(endShadowAlpha, 0, 0, 0));
         }
       }
     } else {
@@ -374,23 +387,24 @@ public class RNSharedElementTransition extends ViewGroup {
     }
   }
 
-  static private RectF getClipInsets(RectF layout, RectF clippedLayout) {
-    return new RectF(
+  static private RectF getClipInsets(RectF out, RectF layout, RectF clippedLayout) {
+    out.set(
             clippedLayout.left - layout.left,
             clippedLayout.top - layout.top,
             layout.right - clippedLayout.right,
             layout.bottom - clippedLayout.bottom
     );
+    return out;
   }
 
   static private RectF getInterpolatedClipInsets(
+          RectF clipInsets,
           RectF interpolatedLayout,
           RectF startClipInsets,
           RectF startClippedLayout,
           RectF endClipInsets,
           RectF endClippedLayout,
           float position) {
-    RectF clipInsets = new RectF();
 
     // Top
     if ((endClipInsets.top == 0) && (startClipInsets.top != 0) && (startClippedLayout.top <= endClippedLayout.top)) {
@@ -451,11 +465,11 @@ public class RNSharedElementTransition extends ViewGroup {
     layoutData.putDouble("contentWidth", PixelUtil.toDIPFromPixel(layout.width())); // TODO
     layoutData.putDouble("contentHeight", PixelUtil.toDIPFromPixel(layout.height())); // TODO
 
+    // Frozen MeasureEvent contract: style carries a SINGULAR `borderRadius`
+    // (representative / top-left corner). The per-corner radii are used only
+    // inside native interpolation and are never surfaced in this event.
     WritableMap styleData = Arguments.createMap();
-    styleData.putDouble("borderTopLeftRadius", PixelUtil.toDIPFromPixel(style.borderTopLeftRadius));
-    styleData.putDouble("borderTopRightRadius", PixelUtil.toDIPFromPixel(style.borderTopRightRadius));
-    styleData.putDouble("borderBottomLeftRadius", PixelUtil.toDIPFromPixel(style.borderBottomLeftRadius));
-    styleData.putDouble("borderBottomRightRadius", PixelUtil.toDIPFromPixel(style.borderBottomRightRadius));
+    styleData.putDouble("borderRadius", PixelUtil.toDIPFromPixel(style.borderTopLeftRadius));
 
     WritableMap eventData = Arguments.createMap();
     eventData.putString("node", name);
@@ -466,9 +480,15 @@ public class RNSharedElementTransition extends ViewGroup {
     eventData.putString("contentType", viewType.getValue());
     eventData.putMap("style", styleData);
 
-    reactContext.getJSModule(RCTEventEmitter.class).receiveEvent(
-            getId(),
-            "onMeasureNode",
-            eventData);
+    // Dispatch through the EventDispatcher so it works on both the old (Paper)
+    // and new (Fabric) architectures. The event name "topMeasureNode" is mapped
+    // back to the JS "onMeasureNode" handler by the arch-specific view manager.
+    EventDispatcher dispatcher = UIManagerHelper.getEventDispatcherForReactTag(reactContext, getId());
+    if (dispatcher != null) {
+      dispatcher.dispatchEvent(new OnMeasureNodeEvent(
+              UIManagerHelper.getSurfaceId(this),
+              getId(),
+              eventData));
+    }
   }
 }

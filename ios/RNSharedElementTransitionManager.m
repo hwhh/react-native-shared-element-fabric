@@ -3,6 +3,13 @@
 //  react-native-shared-element
 //
 
+// Old-architecture only. Under Fabric (new arch) the component is provided by
+// RNSharedElementTransitionComponentView (see RNSharedElementTransitionComponentView.mm)
+// and the `configure` module method moves to RNSharedElementTransitionModule. This
+// legacy RCTViewManager is compiled out entirely to avoid double-registering the
+// "RNSharedElementTransition" component name.
+#ifndef RCT_NEW_ARCH_ENABLED
+
 #import <React/RCTBridge.h>
 #import <React/RCTUIManager.h>
 #import "RNSharedElementTransitionManager.h"
@@ -40,11 +47,11 @@ RCT_EXPORT_MODULE(RNSharedElementTransition);
   if (json == nil) return nil;
   NSNumber* nodeHandle = [json valueForKey:@"nodeHandle"];
   NSNumber* isParent = [json valueForKey:@"isParent"];
-  if ([nodeHandle isKindOfClass:[NSNumber class]]) {
-    UIView *sourceView = [self.bridge.uiManager viewForReactTag:nodeHandle];
-    return [_nodeManager acquire:nodeHandle view:sourceView isParent:[isParent boolValue]];
-  }
-  return nil;
+  // Treat the 0 sentinel (and nil/non-number/<=0) as an absent slot, matching the
+  // JS wire contract and the Fabric guard. Without this we fabricate a bogus @0 node.
+  if (![nodeHandle isKindOfClass:[NSNumber class]] || nodeHandle.integerValue <= 0) return nil;
+  UIView *sourceView = [self.bridge.uiManager viewForReactTag:nodeHandle];
+  return [_nodeManager acquire:nodeHandle view:sourceView isParent:[isParent boolValue]];
 }
 
 RCT_EXPORT_VIEW_PROPERTY(nodePosition, CGFloat);
@@ -63,21 +70,11 @@ RCT_CUSTOM_VIEW_PROPERTY(endNode, NSObject, RNSharedElementTransition)
 }
 RCT_EXPORT_VIEW_PROPERTY(onMeasureNode, RCTDirectEventBlock);
 
-RCT_REMAP_METHOD(configure,
-                 config:(NSDictionary *)config
-                 resolver:(RCTPromiseResolveBlock)resolve
-                 rejecter:(RCTPromiseRejectBlock)reject)
-{
-  NSArray* imageResolvers = [config valueForKey:@"imageResolvers"];
-  if (imageResolvers != nil) {
-    [RNSharedElementNode setImageResolvers:imageResolvers];
-  }
-  resolve(@(YES));
-}
-
 + (BOOL)requiresMainQueueSetup
 {
   return YES;
 }
 
 @end
+
+#endif // RCT_NEW_ARCH_ENABLED

@@ -43,9 +43,17 @@ class RNSharedElementView extends View {
 
     // Update drawable
     RNSharedElementDrawable.ViewType viewType = mDrawable.update(content, style, position);
+    // Only GENERIC content uses the GPU (hardware-layer) scaling fast-path, where the
+    // clone is rasterized once at its original size and blown up via setScaleX/Y.
+    // PLAIN content is deliberately excluded: non-uniformly scaling a once-rasterized
+    // rounded background/border distorts corners into ellipses and makes the border
+    // stroke uneven when the aspect ratio changes mid-flight (the container-transform
+    // card->hero case). Instead PLAIN takes the else-branch below, laying out at the
+    // interpolated width/height so drawPlainView re-rasterizes the rounded background
+    // and border at getBounds() each frame — keeping corners circular and the border
+    // uniform, matching iOS and the Android image path.
     boolean useGPUScaling = (resize != RNSharedElementResize.CLIP) &&
-            ((viewType == RNSharedElementDrawable.ViewType.GENERIC) ||
-                    (viewType == RNSharedElementDrawable.ViewType.PLAIN));
+            (viewType == RNSharedElementDrawable.ViewType.GENERIC);
 
     // Update layer type
     if (mViewType != viewType) {

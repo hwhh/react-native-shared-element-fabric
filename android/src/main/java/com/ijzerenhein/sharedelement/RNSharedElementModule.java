@@ -12,14 +12,19 @@ import com.facebook.react.module.annotations.ReactModule;
 
 @ReactModule(name = RNSharedElementModule.MODULE_NAME)
 public class RNSharedElementModule extends ReactContextBaseJavaModule {
-  public static final String MODULE_NAME = "RNSharedElementTransition";
+  // Frozen distinct name: the Fabric COMPONENT keeps "RNSharedElementTransition"
+  // while this MODULE is "RNSharedElementTransitionModule". This sidesteps any
+  // component/module registry collision under the New Architecture.
+  public static final String MODULE_NAME = "RNSharedElementTransitionModule";
   // private final static String LOG_TAG = "RNSharedElementModule";
 
   private final RNSharedElementNodeManager mNodeManager;
 
   public RNSharedElementModule(ReactApplicationContext reactContext) {
     super(reactContext);
-    mNodeManager = new RNSharedElementNodeManager(reactContext);
+    // Shared instance so the module and the (new-arch) view manager resolve the
+    // SAME node registry, de-duplicating nodes by React tag across both.
+    mNodeManager = RNSharedElementNodeManager.getSharedInstance(reactContext);
   }
 
   @NonNull
@@ -35,12 +40,16 @@ public class RNSharedElementModule extends ReactContextBaseJavaModule {
   @ReactMethod
   public void configure(final ReadableMap config, final Promise promise) {
 
-    // Store a reference to the native view manager in the node-manager.
-    // This is done so that we can efficiently resolve a view when the
-    // start- and end props are set on the Transition view.
+    // Store a reference to the Paper NativeViewHierarchyManager in the
+    // node-manager, so start-/end-node resolution is efficient on the OLD
+    // architecture. Under Fabric, node resolution moved to UIManagerHelper and
+    // getNativeModule(UIManagerModule.class) returns null, so this is a
+    // null-guarded no-op that still resolves(true) harmlessly.
     final ReactApplicationContext context = getReactApplicationContext();
     final UIManagerModule uiManager = context.getNativeModule(UIManagerModule.class);
-    uiManager.prependUIBlock(mNodeManager::setNativeViewHierarchyManager);
+    if (uiManager != null) {
+      uiManager.prependUIBlock(mNodeManager::setNativeViewHierarchyManager);
+    }
 
     promise.resolve(true);
   }

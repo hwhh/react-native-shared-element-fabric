@@ -11,6 +11,16 @@
   NSMutableDictionary* _items;
 }
 
++ (instancetype)sharedInstance
+{
+  static RNSharedElementNodeManager* sharedInstance = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    sharedInstance = [[RNSharedElementNodeManager alloc]init];
+  });
+  return sharedInstance;
+}
+
 - (instancetype)init
 {
   _items = [[NSMutableDictionary alloc]init];

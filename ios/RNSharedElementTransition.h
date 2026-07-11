@@ -19,11 +19,22 @@
 @property (nonatomic, assign) RNSharedElementAlign align;
 @property (nonatomic, strong) RNSharedElementNode* startNode;
 @property (nonatomic, strong) RNSharedElementNode* startAncestor;
-@property (nonatomic, copy) RCTDirectEventBlock onMeasureNode;
+// NOTE: This is intentionally typed as a bare block (identical signature to
+// RCTDirectEventBlock) so that both architectures can assign it:
+//  - Old arch: the RCTViewManager exports it via RCT_EXPORT_VIEW_PROPERTY(onMeasureNode, RCTDirectEventBlock)
+//  - New arch: the Fabric component view assigns a block that marshals the
+//    NSDictionary into the generated EventEmitter struct.
+@property (nonatomic, copy) void (^onMeasureNode)(NSDictionary *body);
 @property (nonatomic, strong) RNSharedElementNode* endNode;
 @property (nonatomic, strong) RNSharedElementNode* endAncestor;
 
 - (instancetype)initWithNodeManager:(RNSharedElementNodeManager*)nodeManager;
+
+// Arch-neutral entry points. On old arch these are called from the thin
+// reactSetFrame:/didSetProps: overrides; on new arch they are called from the
+// Fabric component view's updateLayoutMetrics:/finalizeUpdates:.
+- (void)hostBoundsDidChange:(CGRect)bounds;
+- (void)hostDidFinalizeProps;
 
 @end
 

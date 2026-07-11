@@ -72,12 +72,25 @@ static CGFloat RNSharedElementDefaultIfNegativeTo(CGFloat defaultValue, CGFloat 
   if (RCTCornerRadiiAreEqualAndSymmetrical(radii)) {
     cornerRadius = radii.topLeftHorizontal;
   } else {
-    CAShapeLayer *shapeLayer = [CAShapeLayer layer];
-    RCTCornerInsets cornerInsets = RCTGetCornerInsets(radii, UIEdgeInsetsZero);
-    CGPathRef path = RCTPathCreateWithRoundedRect(bounds, cornerInsets, NULL);
-    shapeLayer.path = path;
-    CGPathRelease(path);
-    mask = shapeLayer;
+    // Asymmetric per-corner radii require a CAShapeLayer mask. But a mask has
+    // alpha 0 everywhere outside its path, which clips away any drop shadow the
+    // layer casts (the same reason masksToBounds kills shadows). The outer
+    // style view is deliberately left unmasked so its shadow can render outside
+    // the rounded rect; assigning this mask there would defeat that. When the
+    // layer carries a visible shadow, fall back to a symmetric cornerRadius so
+    // the shadow survives. Content clipping for asymmetric radii is still done
+    // by the inner clip view, which has no shadow and keeps its precise mask.
+    BOOL hasShadow = layer.shadowOpacity * CGColorGetAlpha(layer.shadowColor) > 0;
+    if (hasShadow) {
+      cornerRadius = radii.topLeftHorizontal;
+    } else {
+      CAShapeLayer *shapeLayer = [CAShapeLayer layer];
+      RCTCornerInsets cornerInsets = RCTGetCornerInsets(radii, UIEdgeInsetsZero);
+      CGPathRef path = RCTPathCreateWithRoundedRect(bounds, cornerInsets, NULL, NO);
+      shapeLayer.path = path;
+      CGPathRelease(path);
+      mask = shapeLayer;
+    }
   }
   
   layer.cornerRadius = cornerRadius;
@@ -95,7 +108,7 @@ static CGFloat RNSharedElementDefaultIfNegativeTo(CGFloat defaultValue, CGFloat 
   }
   
   RCTCornerInsets cornerInsets = RCTGetCornerInsets(radii, UIEdgeInsetsZero);
-  CGPathRef path = RCTPathCreateWithRoundedRect(bounds, cornerInsets, NULL);
+  CGPathRef path = RCTPathCreateWithRoundedRect(bounds, cornerInsets, NULL, NO);
   layer.shadowPath = path;
   CGPathRelease(path);
 }

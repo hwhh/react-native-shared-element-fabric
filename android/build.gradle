@@ -1,6 +1,3 @@
-apply plugin: 'com.android.library'
-apply plugin: 'kotlin-android'
-
 buildscript {
   // Simple helper that allows the root project to override versions declared by this library.
   ext.safeExtGet = { prop, fallback ->
@@ -12,11 +9,12 @@ buildscript {
     if (ext.has("kotlinVersion")) {
       ext.kotlinVersion()
     } else {
-      ext.safeExtGet("kotlinVersion", "1.6.10")
+      ext.safeExtGet("kotlinVersion", "1.9.24")
     }
   }
 
   repositories {
+    google()
     mavenCentral()
   }
 
@@ -25,14 +23,41 @@ buildscript {
   }
 }
 
+def isNewArchitectureEnabled() {
+  return project.hasProperty("newArchEnabled") && project.property("newArchEnabled") == "true"
+}
+
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+// Per-library codegen. Reads codegenConfig from the package's package.json and
+// emits the Fabric ViewManager interface/delegate (and the TurboModule spec)
+// into build/generated/source/codegen/java, added to the main sourceSet.
+// This library is New-Architecture-only (RN 0.86 / Expo 57 no longer ships a
+// usable old architecture), so codegen is always required.
+apply plugin: 'com.facebook.react'
+
 android {
-  compileSdkVersion safeExtGet("compileSdkVersion", 31)
+  namespace "com.ijzerenhein.sharedelement"
+  compileSdkVersion safeExtGet("compileSdkVersion", 35)
 
   defaultConfig {
-    minSdkVersion safeExtGet("minSdkVersion", 21)
-    targetSdkVersion safeExtGet("targetSdkVersion", 31)
+    minSdkVersion safeExtGet("minSdkVersion", 24)
+    targetSdkVersion safeExtGet("targetSdkVersion", 35)
     versionCode 3
     versionName "3.0"
+  }
+
+  sourceSets {
+    main {
+      java {
+        // New-Architecture-only: the view manager uses the codegen
+        // ManagerInterface/Delegate + Fabric UIManagerHelper resolution. The old
+        // SimpleViewManager + NativeViewHierarchyManager variant was removed because
+        // it cannot run on RN 0.86 / Expo 57 (it would crash if activated).
+        srcDirs += ['src/newarch/java']
+      }
+    }
   }
 
   lintOptions {
@@ -42,6 +67,7 @@ android {
 
 dependencies {
   implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:${getKotlinVersion()}"
-  implementation 'com.facebook.react:react-native:+'
+  // Host-versioned React Native for Android. The React Native Gradle Plugin
+  // (applied at the app root by Expo) resolves this to the app's exact version.
+  implementation "com.facebook.react:react-android"
 }
-

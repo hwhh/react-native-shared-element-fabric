@@ -133,15 +133,18 @@ NSArray* _imageResolvers;
     subview = subview.subviews.firstObject;
     if ([RNSharedElementContent isKindOfImageView:subview]) {
       CGRect bounds = view.bounds;
+      CGFloat borderWidth = -1.0f;
       if ([view isKindOfClass:[RCTView class]]) {
-        RCTView* rctView = (RCTView*) view;
-        CGFloat borderWidth = rctView.borderWidth;
-        if (borderWidth > 0.0f) {
-          bounds.origin.x += borderWidth;
-          bounds.origin.y += borderWidth;
-          bounds.size.width -= (borderWidth * 2.0f);
-          bounds.size.height -= (borderWidth * 2.0f);
-        }
+        borderWidth = ((RCTView*) view).borderWidth;
+      } else if ([NSStringFromClass(view.class) isEqualToString:@"RCTViewComponentView"]) {
+        // Fabric views are not RCTView subclasses; the border lives on the layer.
+        borderWidth = view.layer.borderWidth;
+      }
+      if (borderWidth > 0.0f) {
+        bounds.origin.x += borderWidth;
+        bounds.origin.y += borderWidth;
+        bounds.size.width -= (borderWidth * 2.0f);
+        bounds.size.height -= (borderWidth * 2.0f);
       }
       if (CGRectEqualToRect(subview.frame, bounds)) {
         //NSLog(@"RESOLVED IMAGE VIEW, frame: %@, bounds: %@", NSStringFromCGRect(subview.frame), NSStringFromCGRect(bounds));
@@ -259,14 +262,16 @@ NSArray* _imageResolvers;
 
 - (void) updateContent
 {
+  // Bail before resolving when no content request is pending, so an idle
+  // bounds/frame/image KVO callback doesn't trigger a resolve walk + alloc.
+  if (_contentRequests == nil) return;
   // Update the resolved source
   [self updateResolvedSource:YES];
   RNSharedElementNodeResolvedSource* resolvedSource = _resolvedSource;
   UIView* view = resolvedSource.view;
   UIView* contentView = resolvedSource.contentView;
-  if (view == nil) return;
-  if (_contentRequests == nil) return;
-  
+  if (view == nil) return [self updateRetryLoop];
+
   CGRect bounds = view.bounds;
   CGRect frame = contentView.frame;
   if (!bounds.size.width || !bounds.size.height) {
@@ -287,7 +292,8 @@ NSArray* _imageResolvers;
     }
     content = [[RNSharedElementContent alloc]initWithData:image type:RNSharedElementContentTypeRawImage insets:imageInsets];
   }
-  else if ([NSStringFromClass(view.class) isEqualToString:@"RCTView"] && !view.subviews.count) {
+  else if (([NSStringFromClass(view.class) isEqualToString:@"RCTView"] ||
+            [NSStringFromClass(view.class) isEqualToString:@"RCTViewComponentView"]) && !view.subviews.count) {
     UIView* dummyView = [[UIView alloc]init];
     content = [[RNSharedElementContent alloc]initWithData:dummyView type:RNSharedElementContentTypeSnapshotView insets:UIEdgeInsetsZero];
   }
@@ -340,12 +346,14 @@ NSArray* _imageResolvers;
 
 - (void) updateStyle
 {
+  // Bail before resolving when no style request is pending, so an idle
+  // bounds/frame KVO callback doesn't trigger a resolve walk + alloc.
+  if (_styleRequests == nil) return;
   [self updateResolvedSource:YES];
   RNSharedElementNodeResolvedSource* resolvedSource = _resolvedSource;
   UIView* view = resolvedSource.view;
   UIView* contentView = resolvedSource.contentView;
-  if (_styleRequests == nil) return;
-  if (view == nil) return;
+  if (view == nil) return [self updateRetryLoop];
   
   // If the window could not be obtained, then try again later
   if (view.window == nil) {
@@ -382,8 +390,17 @@ NSArray* _imageResolvers;
 
 - (void) cancelRequests:(id <RNSharedElementDelegate>) delegate
 {
-  if (_styleRequests != nil) [_styleRequests removeObject:delegate];
-  if (_contentRequests != nil) [_contentRequests removeObject:delegate];
+  if (_styleRequests != nil) {
+    [_styleRequests removeObject:delegate];
+    if (_styleRequests.count == 0) _styleRequests = nil;
+  }
+  if (_contentRequests != nil) {
+    [_contentRequests removeObject:delegate];
+    if (_contentRequests.count == 0) _contentRequests = nil;
+  }
+  // Nil-ing out the now-empty arrays lets updateRetryLoop tear down the
+  // CADisplayLink after a cancel/unmount instead of firing idle frames forever.
+  [self updateRetryLoop];
 }
 
 - (void)updateRetryLoop

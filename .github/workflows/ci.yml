@@ -1,0 +1,226 @@
+name: CI
+
+# Continuous integration for the New-Architecture (Fabric) fork of
+# react-native-shared-element (this repo) and its companion binding
+# react-navigation-shared-element.
+#
+# What runs:
+#   * js       - strict TypeScript typecheck + ESLint of `src` for BOTH libs.
+#                This gate MUST stay green.
+#   * ios      - best-effort pod install + xcodebuild of each example on the
+#                New Architecture. Allowed to fail (examples still need wiring).
+#   * android  - best-effort gradle assembleDebug of each example on the New
+#                Architecture. Allowed to fail for the same reason.
+#
+# The companion binding lives in a separate repo. Point CI at your fork by
+# setting the repo/actions variables `RNAV_REPO` (owner/name) and optionally
+# `RNAV_REF` (branch/tag/sha). Defaults target the upstream repos.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+# Cancel superseded runs on the same ref.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  JAVA_VERSION: "21"
+  # Companion binding (react-navigation-shared-element). Override with repo vars.
+  RNAV_REPO: ${{ vars.RNAV_REPO || 'IjzerenHein/react-navigation-shared-element' }}
+  RNAV_REF: ${{ vars.RNAV_REF || '' }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # STRICT: TypeScript typecheck + lint of src for both libraries.
+  # A failure here fails the whole workflow.
+  # ---------------------------------------------------------------------------
+  js:
+    name: JS typecheck + lint (${{ matrix.lib.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lib:
+          - name: react-native-shared-element
+            # This repo. Empty `repository` => check out the host repo at `.`.
+            repository: ""
+            path: .
+          - name: react-navigation-shared-element
+            repository: companion # sentinel; resolved to $RNAV_REPO below
+            path: rnav
+    steps:
+      - name: Checkout (this repo)
+        if: matrix.lib.repository == ''
+        uses: actions/checkout@v4
+
+      - name: Checkout companion binding
+        if: matrix.lib.repository == 'companion'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RNAV_REPO }}
+          ref: ${{ env.RNAV_REF }}
+          path: rnav
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Enable Corepack (Yarn Berry, node-modules linker)
+        run: corepack enable
+
+      - name: Install dependencies
+        working-directory: ${{ matrix.lib.path }}
+        run: yarn install --immutable
+
+      # expo-module-scripts drives both commands from the lib's own tsconfig
+      # (include: ./src) and eslintrc. `typecheck` runs `tsc --noEmit`.
+      - name: Typecheck src (strict)
+        working-directory: ${{ matrix.lib.path }}
+        run: yarn expo-module typecheck
+
+      - name: Lint src (strict, no warnings)
+        working-directory: ${{ matrix.lib.path }}
+        run: yarn expo-module lint --max-warnings=0
+
+  # ---------------------------------------------------------------------------
+  # BEST-EFFORT: iOS build of each example on the New Architecture.
+  # macos runner. pod install needs LANG=en_US.UTF-8 (CocoaPods + UTF-8 paths).
+  # ---------------------------------------------------------------------------
+  ios:
+    name: iOS example build (${{ matrix.example.name }})
+    runs-on: macos-latest
+    continue-on-error: true # examples still need to be wired for RN 0.86 new arch
+    strategy:
+      fail-fast: false
+      matrix:
+        example:
+          - name: react-native-shared-element
+            repository: ""
+            example_dir: example
+          - name: react-navigation-shared-element
+            repository: companion
+            example_dir: rnav/example
+    steps:
+      - name: Checkout (this repo)
+        if: matrix.example.repository == ''
+        uses: actions/checkout@v4
+
+      - name: Checkout companion binding
+        if: matrix.example.repository == 'companion'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RNAV_REPO }}
+          ref: ${{ env.RNAV_REF }}
+          path: rnav
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install JS dependencies
+        working-directory: ${{ matrix.example.example_dir }}
+        run: yarn install
+
+      - name: Prebuild iOS project (Expo examples only)
+        working-directory: ${{ matrix.example.example_dir }}
+        # New arch is on by default for Expo SDK 52+/RN 0.76+. Skip when the
+        # example already ships a native ios/ folder (bare RN projects).
+        run: |
+          if [ ! -d ios ]; then
+            RCT_NEW_ARCH_ENABLED=1 npx expo prebuild -p ios --no-install
+          fi
+
+      - name: pod install (New Architecture)
+        working-directory: ${{ matrix.example.example_dir }}/ios
+        env:
+          LANG: en_US.UTF-8
+          LC_ALL: en_US.UTF-8
+          RCT_NEW_ARCH_ENABLED: "1"
+        run: pod install --repo-update
+
+      - name: xcodebuild (Debug, simulator, no signing)
+        working-directory: ${{ matrix.example.example_dir }}/ios
+        run: |
+          WORKSPACE="$(ls -d *.xcworkspace | head -1)"
+          SCHEME="$(basename "$WORKSPACE" .xcworkspace)"
+          echo "Building workspace=$WORKSPACE scheme=$SCHEME"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build | tee xcodebuild.log
+
+  # ---------------------------------------------------------------------------
+  # BEST-EFFORT: Android build of each example on the New Architecture.
+  # ubuntu runner + JDK 21. GitHub's ubuntu image ships the Android SDK.
+  # ---------------------------------------------------------------------------
+  android:
+    name: Android example build (${{ matrix.example.name }})
+    runs-on: ubuntu-latest
+    continue-on-error: true # examples still need to be wired for RN 0.86 new arch
+    strategy:
+      fail-fast: false
+      matrix:
+        example:
+          - name: react-native-shared-element
+            repository: ""
+            example_dir: example
+          - name: react-navigation-shared-element
+            repository: companion
+            example_dir: rnav/example
+    steps:
+      - name: Checkout (this repo)
+        if: matrix.example.repository == ''
+        uses: actions/checkout@v4
+
+      - name: Checkout companion binding
+        if: matrix.example.repository == 'companion'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RNAV_REPO }}
+          ref: ${{ env.RNAV_REF }}
+          path: rnav
+
+      - name: Setup Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install JS dependencies
+        working-directory: ${{ matrix.example.example_dir }}
+        run: yarn install
+
+      - name: Prebuild Android project (Expo examples only)
+        working-directory: ${{ matrix.example.example_dir }}
+        run: |
+          if [ ! -d android ]; then
+            RCT_NEW_ARCH_ENABLED=1 npx expo prebuild -p android --no-install
+          fi
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: gradle assembleDebug (New Architecture)
+        working-directory: ${{ matrix.example.example_dir }}/android
+        run: ./gradlew assembleDebug -PnewArchEnabled=true --no-daemon --stacktrace

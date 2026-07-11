@@ -2,17 +2,176 @@
 
 Native shared element transition _"primitives"_ for react-native 💫
 
-This library in itself is not a Navigation- or Router library. Instead, it provides a set of comprehensive full native building blocks for performing shared element transitions in Router- or Transition libraries. If you are looking [for the React Navigation binding, you can find it here](https://github.com/IjzerenHein/react-navigation-shared-element).
+> **New Architecture (Fabric) fork.** This is a maintained fork of
+> [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element)
+> that runs on React Native's New Architecture (Fabric). It is proven working on
+> **Expo SDK 57 / React Native 0.86** on **both iOS and Android**, driving the
+> primitive directly _and_ via the
+> [react-navigation-shared-element](../rnav-shared-element) v7/v8 binding — the
+> shared element flies, resizes and cross-fades with correct rounded corners on
+> all four surfaces. The public API is unchanged from upstream.
 
-![MagicMoveGif-iOS](set-ios.gif)
-![MagicMoveGif-Android](set-android.gif)
+This library in itself is not a Navigation- or Router library. Instead, it provides a set of comprehensive full native building blocks for performing shared element transitions in Router- or Transition libraries. If you are looking for the React Navigation binding, use the companion package [`react-navigation-shared-element`](../rnav-shared-element).
+
+## Index <!-- omit in toc -->
+
+- [New Architecture (Fabric) support](#new-architecture-fabric-support)
+  - [Requirements](#requirements)
+  - [Installation](#installation)
+  - [Codegen & autolinking](#codegen--autolinking)
+  - [The `"react-native"` package field must point to `src`](#the-react-native-package-field-must-point-to-src)
+  - [Migrating to the new architecture](#migrating-to-the-new-architecture)
+- [What changed in this fork](#what-changed-in-this-fork)
+- [Motivation](#motivation)
+- [Basic usage](#basic-usage)
+- [How it works](#how-it-works)
+- [API Documentation](#api-documentation)
+  - [SharedElement](#sharedelement)
+  - [SharedElementTransition](#sharedelementtransition)
+  - [Transitions effects](#transitions-effects)
+- [Example app](#example-app)
+- [License](#license)
+- [Credits](#credits)
+
+## New Architecture (Fabric) support
+
+This fork targets the New Architecture. The native `SharedElementTransition` view is a
+Fabric component view (iOS `RCTViewComponentView` subclass, Android Fabric `ViewManager`)
+generated from a codegen spec, so it participates in Fabric's synchronous mount pipeline
+rather than the legacy paper renderer.
+
+The old architecture still compiles behind `#ifdef RCT_NEW_ARCH_ENABLED`, but **the old
+architecture is unsupported on RN 0.86** (upstream RN removed it). Treat New-Arch as a
+hard requirement.
+
+### Requirements
+
+| Requirement       | Value                                                                 |
+| ----------------- | --------------------------------------------------------------------- |
+| Architecture      | New Architecture (Fabric) — required                                  |
+| React Native      | 0.86 (validated on Expo SDK 57)                                       |
+| iOS               | Deployment target **15.1** minimum                                    |
+| C++               | **C++20** (`CLANG_CXX_LANGUAGE_STANDARD = c++20`) — pulled in by the React renderer headers |
+| Peer dependencies | `react`, `react-native`                                               |
+
+### Installation
+
+```bash
+yarn add react-native-shared-element
+# or
+npm install react-native-shared-element
+```
+
+iOS — install the pod (autolinked):
+
+```bash
+cd ios && pod install
+```
+
+There is no manual linking step. The podspec calls `install_modules_dependencies`, which
+wires up React-RCTFabric, ReactCommon, React-Codegen, folly, the codegen build phase and
+the `-DRCT_NEW_ARCH_ENABLED` flag. On older RN versions without that helper it falls back
+to `React-Core`.
+
+> This library is not shipped with Expo Go. To use it in an Expo project, [create a
+> development build](https://docs.expo.dev/develop/development-builds/create-a-build).
+
+### Codegen & autolinking
+
+The native view is described by a codegen spec. The relevant `package.json` fields are:
+
+```jsonc
+{
+  "codegenConfig": {
+    "name": "RNSharedElementSpec",
+    "type": "all",
+    "jsSrcsDir": "src/specs",
+    "android": { "javaPackageName": "com.ijzerenhein.sharedelement" },
+    "ios": {
+      "componentProvider": {
+        "RNSharedElementTransition": "RNSharedElementTransitionComponentView"
+      }
+    }
+  }
+}
+```
+
+RN codegen reads the TypeScript spec in `src/specs` and generates the native Fabric
+interfaces (`RNSharedElementSpec`) at build time. Autolinking then registers the component,
+so no additional configuration is needed in the host app.
+
+### The `"react-native"` package field must point to `src`
+
+`package.json` sets:
+
+```json
+"react-native": "src/index.tsx"
+```
+
+**This is load-bearing — do not change it to the compiled output.** Metro must bundle the
+_typed_ codegen spec from `src/`. If the app resolves the pre-compiled (`tsc`-emitted) spec
+instead, the TypeScript types have already been stripped and Fabric cannot generate the
+view config for `RNSharedElementTransition` — the component fails to register at runtime.
+Shipping only the compiled spec breaks the New Architecture. The `main`/`types` fields still
+point at the built output for non-Metro consumers; only Metro follows `"react-native"`.
+
+### Migrating to the new architecture
+
+If you are coming from the upstream (old-architecture) package:
+
+1. **Enable the New Architecture** in the host app (Expo SDK 57 / RN 0.86 has it on by
+   default; otherwise set `newArchEnabled`).
+2. **Bump build settings:** iOS deployment target to **15.1**, and ensure the app builds
+   with **C++20**.
+3. **No JS changes required** — `<SharedElement>`, `<SharedElementTransition>` and
+   `nodeFromRef` keep the exact same signatures.
+4. **`react-native reset-cache` / clean pods.** Reinstall pods so the codegen build phase
+   regenerates `RNSharedElementSpec`.
+5. **Android JS stack: use a transform-free card interpolator** (see below). The default
+   slide interpolator animates a `transform`, which trips RN 0.86's synchronous-mount
+   transform assertion.
+
+If you use the React Navigation binding, see
+[`react-navigation-shared-element`](../rnav-shared-element) for the stack-level migration
+notes.
+
+## What changed in this fork
+
+- **Fabric component view.** `RNSharedElementTransition` is now a New-Architecture Fabric
+  view (iOS `.mm` component view + Android Fabric ViewManager) generated from the
+  `RNSharedElementSpec` codegen spec, replacing the legacy paper view manager.
+- **iOS source-view resolution under Fabric.** Source views are resolved by `UIView.tag`
+  as stamped by `RCTComponentViewRegistry`, because under bridgeless `RCTBridgeProxy`
+  exposes no surface presenter. The native transition view must be given
+  `style={StyleSheet.absoluteFill}` or Fabric sizes it `0×0`.
+- **Build settings.** iOS min deployment target raised to **15.1**; C++ standard set to
+  **C++20** to match the React renderer headers.
+- **Old-arch compiles but is unsupported.** The native code is guarded by
+  `#ifdef RCT_NEW_ARCH_ENABLED`; on RN 0.86 the old architecture no longer exists, so
+  New-Arch is required.
+- **Android transform-free interpolator requirement (consumers).** The classic slide
+  interpolator on the JS `@react-navigation/stack` animates a `transform`, tripping RN
+  0.86 Android's synchronous-mount transform-override assert (a debug crash). Use a
+  transform-free, opacity-only card interpolator (this is also the classic shared-element
+  look — the element flies while the card fades):
+
+  ```jsx
+  screenOptions={{
+    cardStyleInterpolator: ({ current }) => ({
+      cardStyle: { opacity: current.progress },
+    }),
+  }}
+  ```
+
+- **Public API unchanged.** `<SharedElement>`, `<SharedElementTransition>` and
+  `nodeFromRef` are identical to upstream.
 
 ## Motivation
 
 Shared-element transitions add **shine** to your app but can be hard to do in practise.
-It's possible to achieve some nice transitions by building custom modals and using the core `react-native API`, But this also brings with it many restrictions. Things like resizing an image or making sure no _"flicker"_ occurs even an older Android devices can be a real challenge.
+It's possible to achieve some nice transitions by building custom modals and using the core `react-native` API, but this also brings with it many restrictions. Things like resizing an image or making sure no _"flicker"_ occurs even on older Android devices can be a real challenge.
 
-This library solves that problem through an all native implementation which is very close to the metal of the OS. It solves the problem by providing a set of _"primitives"_, which don't require any back and forth passes over the react-native bridge. This way, the best possible performance is achieved and better image transitions can be accomplished. The following list is an impression of the kinds of problems that are solved through the native implementation.
+This library solves that problem through an all-native implementation which is very close to the metal of the OS. It provides a set of _"primitives"_ which don't require any back-and-forth passes over the JavaScript layer. This way, the best possible performance is achieved and better image transitions can be accomplished. The following is an impression of the kinds of problems that are solved through the native implementation.
 
 - [x] No flickering
 - [x] CPU & GPU friendly
@@ -23,34 +182,6 @@ This library solves that problem through an all native implementation which is v
 - [x] Shadow transitions
 - [x] Cross-fade transitions
 - [x] Clipping reveal transitions
-
-## Index <!-- omit in toc -->
-
-- [Motivation](#motivation)
-- [Under development](#under-development)
-- [Installation](#installation)
-- [Basic usage](#basic-usage)
-- [How it works](#how-it-works)
-- [API Documentation](#api-documentation)
-  - [SharedElement](#sharedelement)
-    - [Props](#props)
-  - [SharedElementTransition](#sharedelementtransition)
-    - [Props](#props-1)
-  - [Transitions effects](#transitions-effects)
-    - [SharedElementAnimation](#sharedelementanimation)
-    - [SharedElementResize](#sharedelementresize)
-    - [SharedElementAlign](#sharedelementalign)
-- [Example apps](#example-apps)
-- [License](#license)
-- [Credits](#credits)
-
-## Installation
-
-```bash
-yarn add react-native-shared-element
-```
-
-> As of Expo SDK 49, `react-native-shared-element` is no longer shipped with Expo Go. If you want to use this library with Expo managed projects, [create a development build](https://docs.expo.dev/develop/development-builds/create-a-build).
 
 ## Basic usage
 
@@ -73,7 +204,7 @@ let startNode;
 </View>
 
 
-// Scene2
+// Scene 2
 let endAncestor;
 let endNode;
 <View ref={ref => endAncestor = nodeFromRef(ref)}>
@@ -84,7 +215,9 @@ let endNode;
   ...
 </View>
 
-// Render overlay in front of screen
+// Render overlay in front of screen.
+// NOTE: on Fabric the transition view MUST fill its container
+// (StyleSheet.absoluteFill) or it is sized 0x0.
 const position = new Animated.Value(0);
 <View style={StyleSheet.absoluteFill}>
   <SharedElementTransition
@@ -100,6 +233,7 @@ const position = new Animated.Value(0);
     animation='move'
     resize='auto'
     align='auto'
+    style={StyleSheet.absoluteFill}
      />
 </View>
 ```
@@ -107,10 +241,10 @@ const position = new Animated.Value(0);
 ## How it works
 
 react-native-shared-element is a _"primitive"_ that runs shared element transitions
-entirely native without requiring any passes over the JavaScript bridge. It works by taking in a start- and end node, which are obtained using the `<SharedElement>` component.
+entirely natively without requiring per-frame passes over the JavaScript layer. It works by taking in a start- and end node, which are obtained using the `<SharedElement>` component.
 
 Whenever a transition between screens occurs (e.g. performed by a router/navigator), a view in
-front of the app should be rendered to host the shared element transition. The `position` prop is used to interpolate between the start- and end nodes, `0` meaning "Show the start node" and `1` meaning "Show the end node".
+front of the app should be rendered to host the shared element transition. The `position` prop is used to interpolate between the start- and end nodes, `0` meaning "show the start node" and `1` meaning "show the end node".
 
 Whenever the `<SharedElementTransition>` component is rendered, it performs the following tasks:
 
@@ -118,13 +252,11 @@ Whenever the `<SharedElementTransition>` component is rendered, it performs the 
 - Obtain the styles of the elements
 - Obtain the visual content of the elements (e.g. an image or a view snapshot)
 - Render a visual copy of the start element at its current position
-- Hide the original elements whenever the visual copy are on the screen
+- Hide the original elements whenever the visual copies are on the screen
 - Monitor the `position` prop and render the shared element transition accordingly
 - Upon unmount, unhide the original elements
 
-You typically do not use this component directly, but instead use a Router or Transition-engine which provides a higher-level API.
-See [`./example/src/components/Router.tsx`](./example/src/components/Router.tsx) for an example implementation of a simple stack router using
-shared element transitions.
+You typically do not use this component directly, but instead use a Router or Transition-engine which provides a higher-level API. For a ready-made React Navigation binding, use [`react-navigation-shared-element`](../rnav-shared-element).
 
 ## API Documentation
 
@@ -140,9 +272,16 @@ The `<SharedElement>` component accepts a single child and returns a `node` to i
 | `onNode`        | `function` | Event handler that sets or unsets the node-handle                                    |
 | `View props...` |            | Other props supported by View                                                        |
 
+`nodeFromRef(ref)` returns a `SharedElementNode` handle for an arbitrary view ref, used to
+supply the `ancestor` for a start/end node.
+
 ### SharedElementTransition
 
 The `<SharedElementTransition>` component executes a shared element transition natively. It natively performs the following tasks: measure, clone, hide, animate and unhide, to achieve the best results.
+
+> **Fabric note:** give this component `style={StyleSheet.absoluteFill}` (or an explicit
+> size). Under Fabric it is measured by the layout system and will otherwise render at
+> `0×0`.
 
 #### Props
 
@@ -151,56 +290,64 @@ The `<SharedElementTransition>` component executes a shared element transition n
 | `start`     | `{ node: SharedElementNode, ancestor: SharedElementNode }` | Start node- and ancestor                                                                                   |
 | `end`       | `{ node: SharedElementNode, ancestor: SharedElementNode }` | End node- and ancestor                                                                                     |
 | `position`  | `number` \| `Animated.Value` \| `Reanimated.Value`         | Interpolated position (0..1), between the start- and end nodes                                             |
-| `animation` | [SharedElementAnimation](#SharedElementAnimation)          | Type of animation, e.g move start element or cross-fade between start- and end elements (default = `move`) |
-| `resize`    | [SharedElementResize](#SharedElementResize)                | Resize behavior (default = `auto`)                                                                         |
-| `align`     | [SharedElementAlign](#SharedElementAlign)                  | Alignment behavior (default = `auto`)                                                                      |
+| `animation` | [SharedElementAnimation](#sharedelementanimation)          | Type of animation, e.g. move start element or cross-fade between start- and end elements (default = `move`) |
+| `resize`    | [SharedElementResize](#sharedelementresize)                | Resize behavior (default = `auto`)                                                                         |
+| `align`     | [SharedElementAlign](#sharedelementalign)                  | Alignment behavior (default = `auto`)                                                                      |
 | `debug`     | `boolean`                                                  | Renders debug overlays for diagnosing measuring and animations                                             |
 | `onMeasure` | `function`                                                 | Event handler that is called when nodes have been measured and snapshotted                                 |
 
 ### Transitions effects
 
 The transition effect can be controlled using the `animation`, `resize` and `align` props.
-In most cases you should leave these to their default values for the best possible results.
+In most cases you should leave these at their default values for the best possible results.
 
-If however the start- element and end elements are visually different, then it can make
+If however the start- and end elements are visually different, then it can make
 sense to choose different values. For instance, if you are transitioning from a `<Text>`
 with a `white` color to a `<Text>` with a `black` color, then using `animation="fade"` will
 create a cross-fade between them.
 
-Another case is when you have a single-line of `<Text>` in the start- view and a full
-description in the end- view. A `stretch` effect would in this case not look good, because
-the end- element is much larger in size compared the start- element.
+Another case is when you have a single line of `<Text>` in the start view and a full
+description in the end view. A `stretch` effect would in this case not look good, because
+the end element is much larger in size compared to the start element.
 In this case you can use `resize="clip"` and `align="left-top"` to create a text reveal effect.
 
 #### SharedElementAnimation
 
 | Animation  | Description                                                                           |
 | ---------- | ------------------------------------------------------------------------------------- |
-| `move`     | Moves the start- element to the end position                                          |
+| `move`     | Moves the start element to the end position                                           |
 | `fade`     | Cross-fades between the start- and end elements                                       |
-| `fade-in`  | Fade-in the end element coming from the start position (start-element is not visible) |
-| `fade-out` | Fade-out the start element to the end position (end-element is not visible)           |
+| `fade-in`  | Fade-in the end element coming from the start position (start element is not visible) |
+| `fade-out` | Fade-out the start element to the end position (end element is not visible)           |
 
 #### SharedElementResize
 
 | Resize    | Description                                                                                                                                                                                                    |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `auto`    | Automatically selects the default resize behavior. For images this will perform the best possible transition based on the `resizeMode` of the image. For other kinds of views, this will default to `stretch`. |
-| `stretch` | Stretches the element to the same shape and size of the other element. If the aspect-ratio of the content differs, you may see stretching. In that case consider the `clip` or `none` resize options.          |
+| `stretch` | Stretches the element to the same shape and size as the other element. If the aspect-ratio of the content differs, you may see stretching. In that case consider the `clip` or `none` resize options.          |
 | `clip`    | Do not resize, but clip the content to the size of the other content. This option is for instance useful in combination with `<Text>` components, where you want to reveal more text.                          |
-| `none`    | Do not resize the content. When combined with `fade`, this creates a plain cross-fade effect without any resizing or clipping                                                                                  |
+| `none`    | Do not resize the content. When combined with `fade`, this creates a plain cross-fade effect without any resizing or clipping.                                                                                 |
 
 #### SharedElementAlign
 
-`auto`, `left-center`, `left-top`, `left-right`, `right-center`, `right-top`, `right-right`, `center-top` `center-center`, `center-bottom`
+`auto`, `left-center`, `left-top`, `left-right`, `right-center`, `right-top`, `right-right`, `center-top`, `center-center`, `center-bottom`
 
 When `auto` is selected, the default alignment strategy is used, which is `center-center`.
 
-## Example apps
+## Example app
 
-- The main example & test app is located in [`./example`](./example) and serves as an exploration and testing tool. It features a custom stack router which implements the shared element primitives. It also implements the react-navigation binding and serves as a testing tool for that.
-- [Demo app for react-navigation](https://github.com/IjzerenHein/react-navigation-shared-element/tree/main/example)
-- [Simple demo app using RN60 and the react-navigation binding](https://github.com/IjzerenHein/react-navigation-shared-element-rn60demo)
+A working example / harness lives at `rnse-harness` (Expo SDK 57 / RN 0.86, New
+Architecture). Its `App.tsx` has an A/B toggle:
+
+- **Screen A** drives the primitive directly with `Animated` (`<SharedElementTransition>`
+  interpolated by an `Animated.Value`).
+- **Screen B** is a list → detail `createSharedElementStackNavigator` that flies a tile +
+  title, using the React Navigation binding.
+
+Notes from the harness worth copying into your own app: the Metro config dedups the
+`react`, `react-native`, `react-native-shared-element` and navigation singletons, and
+`index.js` imports `react-native-gesture-handler` first.
 
 ## License
 
@@ -208,15 +355,8 @@ Shared element transition library is licensed under [The MIT License](./LICENSE.
 
 ## Credits
 
-This project is supported by amazing people from [Expo.io](https://expo.io)
+Original library by [@IjzerenHein](https://github.com/IjzerenHein), supported by
+[Expo](https://expo.dev). Upstream:
+<https://github.com/IjzerenHein/react-native-shared-element>.
 
-[![expo](https://avatars2.githubusercontent.com/u/12504344?v=3&s=100 "Expo.io")](https://expo.io)
-
-## Changes in maintenance
-
-Both [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element) and [react-navigation-shared-element](https://github.com/IjzerenHein/react-navigation-shared-element) are always looking for new Maintainers.
-It is no longer possible for me (@author) to maintain these repositories. Please reach out to [me personally](mailto:hrutjes@gmail.com) if you have ideas or suggestions.
-
-> Read the [full statement here](https://github.com/IjzerenHein/react-navigation-shared-element/issues/14#issuecomment-1081601310).
-
-
+This fork adds New-Architecture (Fabric) support on Expo SDK 57 / React Native 0.86.

@@ -10,6 +10,7 @@ import {
 } from "react-native";
 
 import { RNSharedElementTransitionView } from "./RNSharedElementTransitionView";
+import type { MeasureEvent } from "./specs/RNSharedElementTransitionNativeComponent";
 import {
   SharedElementNode,
   SharedElementAnimation,
@@ -136,8 +137,20 @@ export class SharedElementTransition extends React.Component<
   static prepareNode(node: SharedElementNode | null): any {
     let nodeStyle: any = {};
     if (Platform.OS === "android" && node && node.parentInstance) {
-      const child = React.Children.only(node.parentInstance.props.children);
-      const props = child ? child.props : {};
+      // Don't use React.Children.only here — it THROWS (aborting the Android
+      // flight) when the SharedElement wraps zero, multiple, or a non-element
+      // child (a string/number/conditional). The common single-element case is
+      // preserved; otherwise fall back to the first valid element (or an empty
+      // style) instead of crashing on a path iOS handles fine.
+      const children = node.parentInstance.props.children;
+      const child: React.ReactElement | null = React.isValidElement(children)
+        ? children
+        : Array.isArray(children)
+        ? (children.find((c) => React.isValidElement(c)) as
+            | React.ReactElement
+            | undefined) || null
+        : null;
+      const props: any = child ? child.props : {};
       nodeStyle = StyleSheet.flatten([props.style]) || {};
       delete nodeStyle.transform;
       delete nodeStyle.opacity;
@@ -148,13 +161,22 @@ export class SharedElementTransition extends React.Component<
         nodeStyle.borderColor = processColor(nodeStyle.borderColor);
       if (nodeStyle.color) nodeStyle.color = processColor(nodeStyle.color);
     }
+    // FROZEN codegen wire contract: a NodeConfig is ALWAYS emitted (never
+    // undefined). Absence is encoded with the sentinel nodeHandle:0 — real
+    // React tags are always > 0, so native treats 0 as "no node" and skips
+    // resolveView. nodeStyle is now a JSON-encoded STRING (Android parses it,
+    // iOS ignores it), since codegen cannot type the freeform style bag.
     return node
       ? {
           nodeHandle: node.nodeHandle,
           isParent: node.isParent,
-          nodeStyle,
+          nodeStyle: Platform.OS === "android" ? JSON.stringify(nodeStyle) : "",
         }
-      : undefined;
+      : {
+          nodeHandle: 0,
+          isParent: false,
+          nodeStyle: "",
+        };
   }
 
   static defaultProps = {
@@ -189,15 +211,19 @@ export class SharedElementTransition extends React.Component<
 
   private static isNotAvailableWarningShown = false;
 
-  onMeasureNode = (event: SharedElementOnMeasureEvent) => {
-    const { nativeEvent } = event;
+  onMeasureNode = (event: { nativeEvent: MeasureEvent }) => {
+    // The codegen DirectEventHandler payload types node/contentType as plain
+    // strings (codegen event payloads don't reliably support string-literal
+    // unions). Cast back to the rich SharedElementMeasureData union at the
+    // boundary — the runtime values are exactly the union members.
+    const nativeEvent = event.nativeEvent as unknown as SharedElementMeasureData;
     const { onMeasure } = this.props;
     this.setState({
       [`${nativeEvent.node}`]: nativeEvent,
     });
     // console.log("onMeasure: ", nativeEvent);
     if (onMeasure) {
-      onMeasure(event);
+      onMeasure({ nativeEvent });
     }
   };
 
@@ -313,6 +339,12 @@ export class SharedElementTransition extends React.Component<
     return (
       <View style={StyleSheet.absoluteFill}>
         <SharedElementComponent
+          // The native transition view has no intrinsic size. On the old arch it
+          // force-filled its parent via a reactSetFrame override; under Fabric,
+          // Yoga sizes it to 0×0 unless we give it a layout, which collapses the
+          // overlay/clip-mask (self.superview.bounds == 0) and the flying clone
+          // never paints. absoluteFill makes Fabric lay it out full-screen.
+          style={StyleSheet.absoluteFill}
           startNode={{
             node: SharedElementTransition.prepareNode(start.node),
             ancestor: SharedElementTransition.prepareNode(start.ancestor),
@@ -328,7 +360,6 @@ export class SharedElementTransition extends React.Component<
           // @ts-ignore
           align={NativeAlignType.get(align)}
           onMeasureNode={debug ? this.onMeasureNode : onMeasure}
-          // style={debug && style ? [debugStyles.content, style] : style}
           {...otherProps}
         />
         {/*this.renderDebugOverlay()*/}
