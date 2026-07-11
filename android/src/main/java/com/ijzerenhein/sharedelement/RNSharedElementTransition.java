@@ -47,6 +47,8 @@ public class RNSharedElementTransition extends ViewGroup {
   private boolean mInitialLayoutPassCompleted = false;
   private boolean mInitialNodePositionSet = false;
   private final ArrayList<RNSharedElementTransitionItem> mItems = new ArrayList<>();
+  private final RNSharedElementNode[] mPendingNodes = new RNSharedElementNode[2];
+  private final boolean[] mHasPendingNode = new boolean[2];
   private final int[] mParentOffset = new int[2];
   // Reusable scratch rects, mutated and fully consumed within a single updateLayout
   // pass, to avoid per-frame heap allocations during the (per-frame) animation.
@@ -73,6 +75,13 @@ public class RNSharedElementTransition extends ViewGroup {
   }
 
   void releaseData() {
+    for (int index = 0; index < mPendingNodes.length; index++) {
+      if (mHasPendingNode[index] && mPendingNodes[index] != null) {
+        mNodeManager.release(mPendingNodes[index]);
+      }
+      mPendingNodes[index] = null;
+      mHasPendingNode[index] = false;
+    }
     for (RNSharedElementTransitionItem item : mItems) {
       item.setNode(null);
     }
@@ -85,6 +94,33 @@ public class RNSharedElementTransition extends ViewGroup {
   void setItemNode(Item item, RNSharedElementNode node) {
     mItems.get(item.getValue()).setNode(node);
     requestStylesAndContent(false);
+  }
+
+  void setPendingItemNode(Item item, RNSharedElementNode node) {
+    int index = item.getValue();
+    if (mHasPendingNode[index] && mPendingNodes[index] != null) {
+      mNodeManager.release(mPendingNodes[index]);
+    }
+    mPendingNodes[index] = node;
+    mHasPendingNode[index] = true;
+  }
+
+  void commitPendingNodes() {
+    boolean changed = false;
+    for (int index = 0; index < mPendingNodes.length; index++) {
+      if (!mHasPendingNode[index]) continue;
+      RNSharedElementTransitionItem item = mItems.get(index);
+      RNSharedElementNode node = mPendingNodes[index];
+      changed |= item.getNode() != node;
+      item.setNode(node);
+      mPendingNodes[index] = null;
+      mHasPendingNode[index] = false;
+    }
+    if (!changed) return;
+    mInitialVisibleAncestorIndex = -1;
+    requestStylesAndContent(false);
+    updateLayout();
+    updateNodeVisibility();
   }
 
   void setAnimation(final RNSharedElementAnimation animation) {
@@ -109,9 +145,12 @@ public class RNSharedElementTransition extends ViewGroup {
   }
 
   void setNodePosition(final float nodePosition) {
-    if (mNodePosition != nodePosition) {
+    float sanitizedPosition = RNSharedElementNativeValues.sanitizeProgress(
+        nodePosition,
+        mNodePosition);
+    if (mNodePosition != sanitizedPosition) {
       //Log.d(LOG_TAG, "setNodePosition " + nodePosition + ", mInitialLayoutPassCompleted: " + mInitialLayoutPassCompleted);
-      mNodePosition = nodePosition;
+      mNodePosition = sanitizedPosition;
       mInitialNodePositionSet = true;
       updateLayout();
     }
@@ -163,6 +202,7 @@ public class RNSharedElementTransition extends ViewGroup {
       if (item.getNeedsStyle()) {
         item.setNeedsStyle(false);
         item.getNode().requestStyle(args -> {
+          if (item.getNode() != args[1]) return;
           RNSharedElementStyle style = (RNSharedElementStyle) args[0];
           item.setStyle(style);
           updateLayout();
@@ -172,6 +212,7 @@ public class RNSharedElementTransition extends ViewGroup {
       if (item.getNeedsContent()) {
         item.setNeedsContent(false);
         item.getNode().requestContent(args -> {
+          if (item.getNode() != args[1]) return;
           RNSharedElementContent content = (RNSharedElementContent) args[0];
           item.setContent(content);
           updateLayout();
@@ -201,17 +242,8 @@ public class RNSharedElementTransition extends ViewGroup {
     // Get content
     RNSharedElementContent startContent = startItem.getContent();
     RNSharedElementContent endContent = endItem.getContent();
-    if (mAnimation == RNSharedElementAnimation.MOVE) {
-      if ((startContent == null) && (endContent != null)) {
-        startContent = endContent;
-      } else if ((startContent != null) && (endContent != null)) {
-        // Fly the higher-resolution content (usually the hero) so the clone is
-        // crisp at its largest and the landing swap is pixel-identical.
-        float startArea = startContent.size.width() * startContent.size.height();
-        float endArea = endContent.size.width() * endContent.size.height();
-        if (endArea > startArea) startContent = endContent;
-      }
-    }
+    // MOVE has semantic identity: it always renders START content. Capture
+    // quality must never silently substitute the destination's pixels.
 
     // Determine starting scene that is currently visible to the user
     if (mInitialVisibleAncestorIndex < 0) {
@@ -372,11 +404,11 @@ public class RNSharedElementTransition extends ViewGroup {
     }
 
     // Fire events
-    if ((startStyle != null) && !startItem.getHasCalledOnMeasure()) {
+    if ((startStyle != null) && (startContent != null) && !startItem.getHasCalledOnMeasure()) {
       startItem.setHasCalledOnMeasure(true);
       fireMeasureEvent("startNode", startItem, startLayout, startClippedLayout);
     }
-    if ((endStyle != null) && !endItem.getHasCalledOnMeasure()) {
+    if ((endStyle != null) && (endContent != null) && !endItem.getHasCalledOnMeasure()) {
       endItem.setHasCalledOnMeasure(true);
       fireMeasureEvent("endNode", endItem, endLayout, endClippedLayout);
     }

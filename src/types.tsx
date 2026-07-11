@@ -9,6 +9,10 @@ export type SharedElementParentInstance = Readonly<{
 export type SharedElementNode = {
   ref: unknown;
   nodeHandle: number;
+  /** Fabric surface identity. Zero denotes the nodeFromRef compatibility path. */
+  surfaceId?: number;
+  /** Native host mount identity. Zero denotes the nodeFromRef compatibility path. */
+  mountGeneration?: number;
   isParent: boolean;
   /** @deprecated Internal compatibility data; native endpoint hosts supersede it. */
   parentInstance?: SharedElementParentInstance;

@@ -99,6 +99,7 @@
     },
     "ios": {
       "componentProvider": {
+        "RNSharedElementHost": "RNSharedElementHostComponentView",
         "RNSharedElementTransition": "RNSharedElementTransitionComponentView"
       }
     }

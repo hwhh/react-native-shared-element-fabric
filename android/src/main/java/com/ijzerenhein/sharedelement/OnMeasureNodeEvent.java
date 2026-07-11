@@ -29,6 +29,11 @@ public class OnMeasureNodeEvent extends Event<OnMeasureNodeEvent> {
     return EVENT_NAME;
   }
 
+  @Override
+  public boolean canCoalesce() {
+    return false;
+  }
+
   @Nullable
   @Override
   protected WritableMap getEventData() {

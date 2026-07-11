@@ -312,9 +312,8 @@ NSArray* _imageResolvers;
     // snapshotViewAfterScreenUpdates: — replicant views proved unreliable under
     // Fabric (empty clones for views with children), they can't be re-rendered
     // at other sizes without blurring, and move-mode can't blend two of them.
-    // A bitmap participates in the existing image pipeline: move-mode picks the
-    // higher-resolution of start/end (the hero render flies, so the landing is
-    // pixel-exact and crisp) and resize modes scale it correctly.
+    // A bitmap participates in the existing image pipeline, so resize modes can
+    // scale it while move-mode preserves the semantic start content.
     //
     // The container's own background/border/shadow are stripped for the render
     // and restored synchronously: the style layer of the transition draws those

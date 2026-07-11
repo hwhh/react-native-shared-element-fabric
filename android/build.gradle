@@ -63,6 +63,10 @@ android {
   lintOptions {
     abortOnError false
   }
+
+  testOptions {
+    unitTests.returnDefaultValues = true
+  }
 }
 
 dependencies {
@@ -70,4 +74,5 @@ dependencies {
   // Host-versioned React Native for Android. The React Native Gradle Plugin
   // (applied at the app root by Expo) resolves this to the app's exact version.
   implementation "com.facebook.react:react-android"
+  testImplementation "junit:junit:4.13.2"
 }

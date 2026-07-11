@@ -37,6 +37,8 @@ describe("native transition prop contract", () => {
   it("uses a total sentinel object for an absent endpoint", () => {
     expect(prepareNode(null, "ios")).toEqual({
       nodeHandle: 0,
+      surfaceId: 0,
+      mountGeneration: 0,
       isParent: false,
       nodeStyle: "",
     });
@@ -46,11 +48,15 @@ describe("native transition prop contract", () => {
     const node: SharedElementNode = {
       ref: null,
       nodeHandle: 42,
+      surfaceId: 0,
+      mountGeneration: 0,
       isParent: true,
     };
 
     expect(prepareNode(node, "ios")).toEqual({
       nodeHandle: 42,
+      surfaceId: 0,
+      mountGeneration: 0,
       isParent: true,
       nodeStyle: "",
     });

@@ -24,6 +24,7 @@
 #import "RNSharedElementTransition.h"
 #import "RNSharedElementNode.h"
 #import "RNSharedElementNodeManager.h"
+#import "RNSharedElementRegistry.h"
 #import "RNSharedElementTransitionModule.h"
 #import "RNSharedElementTypes.h"
 
@@ -48,6 +49,8 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
   // because nodePosition is Animated-driven). Handles are initialised to -1 so
   // the first updateProps always applies; 0 is the "absent" sentinel.
   int _appliedHandle[4];
+  int _appliedSurfaceId[4];
+  int _appliedMountGeneration[4];
   BOOL _appliedIsParent[4];
 }
 
@@ -70,6 +73,8 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
 {
   for (int i = 0; i < 4; i++) {
     _appliedHandle[i] = -1;
+    _appliedSurfaceId[i] = -1;
+    _appliedMountGeneration[i] = -1;
     _appliedIsParent[i] = NO;
   }
 
@@ -132,15 +137,23 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
 
   [self rnse_applySlot:RNSESlotStartNode
                 handle:(int)newProps.startNode.node.nodeHandle
+             surfaceId:(int)newProps.startNode.node.surfaceId
+       mountGeneration:(int)newProps.startNode.node.mountGeneration
               isParent:newProps.startNode.node.isParent];
   [self rnse_applySlot:RNSESlotStartAncestor
                 handle:(int)newProps.startNode.ancestor.nodeHandle
+             surfaceId:(int)newProps.startNode.ancestor.surfaceId
+       mountGeneration:(int)newProps.startNode.ancestor.mountGeneration
               isParent:newProps.startNode.ancestor.isParent];
   [self rnse_applySlot:RNSESlotEndNode
                 handle:(int)newProps.endNode.node.nodeHandle
+             surfaceId:(int)newProps.endNode.node.surfaceId
+       mountGeneration:(int)newProps.endNode.node.mountGeneration
               isParent:newProps.endNode.node.isParent];
   [self rnse_applySlot:RNSESlotEndAncestor
                 handle:(int)newProps.endNode.ancestor.nodeHandle
+             surfaceId:(int)newProps.endNode.ancestor.surfaceId
+       mountGeneration:(int)newProps.endNode.ancestor.mountGeneration
               isParent:newProps.endNode.ancestor.isParent];
 
   [super updateProps:props oldProps:oldProps];
@@ -150,13 +163,26 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
 // transition-item setter balances node refcounts (acquire bumps; assigning the
 // same cached node releases the redundant acquire), so applying only on change
 // keeps refcounts correct without per-frame registry lookups.
-- (void)rnse_applySlot:(RNSESlot)slot handle:(int)handle isParent:(BOOL)isParent
+- (void)rnse_applySlot:(RNSESlot)slot
+                handle:(int)handle
+             surfaceId:(int)surfaceId
+       mountGeneration:(int)mountGeneration
+              isParent:(BOOL)isParent
 {
-  if (handle == _appliedHandle[slot] && isParent == _appliedIsParent[slot]) return;
+  if (handle == _appliedHandle[slot] &&
+      surfaceId == _appliedSurfaceId[slot] &&
+      mountGeneration == _appliedMountGeneration[slot] &&
+      isParent == _appliedIsParent[slot]) return;
 
   RNSharedElementNode* node = nil;
   if (handle != 0) { // 0 == absent sentinel (real react tags are always > 0)
-    UIView* view = [self rnse_resolveViewForTag:handle];
+    UIView* view;
+    if (mountGeneration > 0) {
+      RNSharedElementRegistry* registry = [RNSharedElementRegistry registryForView:self create:NO];
+      view = [registry resolveSurfaceId:surfaceId tag:handle generation:mountGeneration];
+    } else {
+      view = [self rnse_resolveViewForTag:handle];
+    }
     if (view == nil) {
       // The source view is not mounted yet — Fabric can commit the transition in
       // the same transaction as (or before) its sibling shared elements. Do NOT
@@ -169,6 +195,8 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
   }
 
   _appliedHandle[slot] = handle;
+  _appliedSurfaceId[slot] = surfaceId;
+  _appliedMountGeneration[slot] = mountGeneration;
   _appliedIsParent[slot] = isParent;
 
   switch (slot) {

@@ -34,6 +34,8 @@ import type {
 
 type NodeConfig = Readonly<{
   nodeHandle: Int32;
+  surfaceId: Int32;
+  mountGeneration: Int32;
   isParent: boolean;
   nodeStyle: string;
 }>;

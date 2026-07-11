@@ -10,6 +10,7 @@
 #import <React/UIView+React.h>
 #import "RNSharedElementTransition.h"
 #import "RNSharedElementTransitionItem.h"
+#import "RNSharedElementTransitionMath.h"
 
 #define ITEM_START_ANCESTOR 0
 #define ITEM_END_ANCESTOR 1
@@ -21,6 +22,11 @@
 #else
 #define DebugLog(...) (void)0
 #endif
+
+@interface RNSharedElementTransition ()
+- (void)setNode:(RNSharedElementNode*)node forItemAtIndex:(NSUInteger)index;
+- (void)reloadContentRenderers;
+@end
 
 @implementation RNSharedElementTransition
 {
@@ -103,40 +109,48 @@
   return imageView;
 }
 
-- (RNSharedElementTransitionItem*) findItemForNode:(RNSharedElementNode*) node
-{
-  for (RNSharedElementTransitionItem* item in _items) {
-    if (item.node == node) {
-      return item;
-    }
-  }
-  return nil;
-}
-
 - (void)setStartNode:(RNSharedElementNode *)startNode
 {
-  ((RNSharedElementTransitionItem*)[_items objectAtIndex:ITEM_START]).node = startNode;
+  [self setNode:startNode forItemAtIndex:ITEM_START];
 }
 
 - (void)setEndNode:(RNSharedElementNode *)endNode
 {
-  ((RNSharedElementTransitionItem*)[_items objectAtIndex:ITEM_END]).node = endNode;
+  [self setNode:endNode forItemAtIndex:ITEM_END];
 }
 
 - (void)setStartAncestor:(RNSharedElementNode *)startNodeAncestor
 {
-  ((RNSharedElementTransitionItem*)[_items objectAtIndex:ITEM_START_ANCESTOR]).node = startNodeAncestor;
+  [self setNode:startNodeAncestor forItemAtIndex:ITEM_START_ANCESTOR];
 }
 
 - (void)setEndAncestor:(RNSharedElementNode *)endNodeAncestor
 {
-  ((RNSharedElementTransitionItem*)[_items objectAtIndex:ITEM_END_ANCESTOR]).node = endNodeAncestor;
+  [self setNode:endNodeAncestor forItemAtIndex:ITEM_END_ANCESTOR];
+}
+
+- (void)setNode:(RNSharedElementNode*)node forItemAtIndex:(NSUInteger)index
+{
+  RNSharedElementTransitionItem* item = [_items objectAtIndex:index];
+  RNSharedElementNode* previousNode = item.node;
+  if (previousNode != node) [previousNode cancelRequests:self];
+
+  // The item setter balances the redundant acquire when the pointer is equal,
+  // so always forward the assignment before deciding whether state changed.
+  item.node = node;
+  if (previousNode == node) return;
+
+  _initialVisibleAncestorIndex = -1;
+  [self reloadContentRenderers];
+  [self updateStyle];
+  [self updateNodeVisibility];
 }
 
 - (void)setNodePosition:(CGFloat)nodePosition
 {
-  if (_nodePosition != nodePosition) {
-    _nodePosition = nodePosition;
+  CGFloat sanitizedPosition = (CGFloat)RNSharedElementSanitizeNodePosition((double)nodePosition);
+  if (_nodePosition != sanitizedPosition) {
+    _nodePosition = sanitizedPosition;
     [self updateStyle];
   }
 }
@@ -145,6 +159,7 @@
 {
   if (_animation != animation) {
     _animation = animation;
+    [self reloadContentRenderers];
     [self updateStyle];
   }
 }
@@ -217,32 +232,55 @@
   view.image = image;
 }
 
+- (void)reloadContentRenderers
+{
+  // Snapshot views and image views are renderer state, not endpoint state.
+  // Remove/reset all of them before rebinding the currently valid endpoint
+  // content so a recycled transition view cannot flash a previous session.
+  for (UIView* contentView in [_innerClipView.subviews copy]) {
+    contentView.layer.opacity = 1.0f;
+    [contentView removeFromSuperview];
+  }
+
+  [self updateViewWithImage:_primaryImageView image:nil];
+  [self updateViewWithImage:_secondaryImageView image:nil];
+  _primaryImageView.layer.opacity = 1.0f;
+  _secondaryImageView.layer.opacity = 1.0f;
+  _primaryImageView.frame = CGRectZero;
+  _secondaryImageView.frame = CGRectZero;
+
+  RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
+  RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
+  RNSharedElementContent* startContent = startItem.content;
+  RNSharedElementContent* endContent = endItem.content;
+
+  if ((startContent.type == RNSharedElementContentTypeSnapshotImage) ||
+      (startContent.type == RNSharedElementContentTypeRawImage)) {
+    [self updateViewWithImage:_primaryImageView image:(UIImage*)startContent.data];
+  }
+
+  // MOVE has semantic identity: it renders START content for the full flight.
+  // Other modes render both endpoints and therefore need the secondary image.
+  if (_animation != RNSharedElementAnimationMove &&
+      ((endContent.type == RNSharedElementContentTypeSnapshotImage) ||
+       (endContent.type == RNSharedElementContentTypeRawImage))) {
+    [self updateViewWithImage:_secondaryImageView image:(UIImage*)endContent.data];
+  }
+}
+
 - (void) didLoadContent:(RNSharedElementContent*)content node:(id)node
 {
   // NSLog(@"didLoadContent: %@", content);
-  RNSharedElementTransitionItem* item = [self findItemForNode:node];
-  if (item == nil) return;
-  item.content = content;
-  if ((content.type == RNSharedElementContentTypeSnapshotImage) || (content.type == RNSharedElementContentTypeRawImage)) {
-    UIImage* image = (UIImage*) content.data;
-    if (_animation == RNSharedElementAnimationMove) {
-      // Compare true pixel areas (points x scale) so a @3x local asset beats a
-      // @1x network image and the hero-size snapshot beats the tile-size one —
-      // the higher-resolution content flies, landing crisp.
-      CGFloat newArea = image.size.width * image.scale * image.size.height * image.scale;
-      UIImage* current = _primaryImageView.image;
-      CGFloat currentArea = current ? current.size.width * current.scale * current.size.height * current.scale : -1.0f;
-      if (newArea > currentArea) {
-        [self updateViewWithImage:_primaryImageView image:image];
-      }
-    } else {
-      if (item == _items[ITEM_START]) {
-        [self updateViewWithImage:_primaryImageView image:image];
-      } else {
-        [self updateViewWithImage:_secondaryImageView image:image];
-      }
+  BOOL matched = NO;
+  for (RNSharedElementTransitionItem* item in _items) {
+    if (!item.isAncestor && item.node == node) {
+      item.content = content;
+      matched = YES;
     }
   }
+  if (!matched) return;
+
+  [self reloadContentRenderers];
   [self updateStyle];
   [self updateNodeVisibility];
 }
@@ -250,9 +288,15 @@
 - (void) didLoadStyle:(RNSharedElementStyle *)style node:(RNSharedElementNode*)node
 {
   // NSLog(@"didLoadStyle: %@", NSStringFromCGRect(style.layout));
-  RNSharedElementTransitionItem* item = [self findItemForNode:node];
-  if (item == nil) return;
-  item.style = style;
+  BOOL matched = NO;
+  for (RNSharedElementTransitionItem* item in _items) {
+    if (item.node == node) {
+      item.style = style;
+      matched = YES;
+    }
+  }
+  if (!matched) return;
+
   [self updateStyle];
   [self updateNodeVisibility];
 }
@@ -551,6 +595,7 @@
     contentFrame.origin.x -= interpolatedLayout.origin.x;
     contentFrame.origin.y -= interpolatedLayout.origin.y;
     contentView1.frame = contentFrame;
+    contentView1.layer.opacity = 1.0f;
   }
   else {
     // Update content-view 2
@@ -654,11 +699,11 @@
     if (_animation == RNSharedElementAnimationFadeIn) {
       // Fade-in
       contentView1.layer.opacity = 0.0f;
-      contentView2.layer.opacity = MIN(MAX(_nodePosition, 0.0f), 1.0f);
+      contentView2.layer.opacity = _nodePosition;
     }
     else if (_animation == RNSharedElementAnimationFadeOut) {
       // Fade-out
-      contentView1.layer.opacity = 1.0f - MIN(MAX(_nodePosition, 0.0f), 1.0f);
+      contentView1.layer.opacity = 1.0f - _nodePosition;
       contentView2.layer.opacity = 0.0f;
     }
     else {
@@ -670,7 +715,7 @@
       // coverage stays ~1 throughout. For resize none/clip the two content
       // sizes can differ, so fall back to the complementary fade to avoid the
       // larger lower layer poking past the top.
-      CGFloat crossFade = MIN(MAX(_nodePosition, 0.0f), 1.0f);
+      CGFloat crossFade = _nodePosition;
       BOOL convergingSizes = (_resize == RNSharedElementResizeAuto) || (_resize == RNSharedElementResizeStretch);
       // The keep-bottom-opaque dissolve is only correct for fully-opaque raster
       // content (photos). Snapshot bitmaps carry alpha (their container styles
@@ -690,7 +735,7 @@
     CGRect ancestorLayout = [self.superview convertRect:startAncestor.style.layout fromView:nil];
     [self fireMeasureEvent:startAncestor layout:ancestorLayout visibleLayout:ancestorLayout contentLayout:ancestorLayout];
   }
-  if ((startItem.style != nil) && !startItem.hasCalledOnMeasure) {
+  if ((startItem.style != nil) && (startItem.content != nil) && !startItem.hasCalledOnMeasure) {
     startItem.hasCalledOnMeasure = YES;
     [self fireMeasureEvent:startItem layout:startLayout visibleLayout:startVisibleLayout contentLayout:startContentLayout];
   }
@@ -700,7 +745,7 @@
     CGRect ancestorLayout = [self.superview convertRect:endAncestor.style.layout fromView:nil];
     [self fireMeasureEvent:endAncestor layout:ancestorLayout visibleLayout:ancestorLayout contentLayout:ancestorLayout];
   }
-  if ((endItem.style != nil) && !endItem.hasCalledOnMeasure) {
+  if ((endItem.style != nil) && (endItem.content != nil) && !endItem.hasCalledOnMeasure) {
     endItem.hasCalledOnMeasure = YES;
     [self fireMeasureEvent:endItem layout:endLayout visibleLayout:endVisibleLayout contentLayout:endContentLayout];
   }

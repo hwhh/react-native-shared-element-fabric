@@ -35,9 +35,16 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
 
   private final RNSharedElementTransitionManagerDelegate<RNSharedElementTransition, RNSharedElementTransitionManager> mDelegate =
           new RNSharedElementTransitionManagerDelegate<>(this);
+  private final RNSharedElementRegistry registry;
+  private final RNSharedElementNodeManager nodeManager;
 
-  public RNSharedElementTransitionManager(ReactApplicationContext reactContext) {
+  public RNSharedElementTransitionManager(
+      ReactApplicationContext reactContext,
+      RNSharedElementRegistry registry,
+      RNSharedElementNodeManager nodeManager) {
     super();
+    this.registry = registry;
+    this.nodeManager = nodeManager;
   }
 
   @Nullable
@@ -68,7 +75,6 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
   @NonNull
   @Override
   public RNSharedElementTransition createViewInstance(ThemedReactContext reactContext) {
-    RNSharedElementNodeManager nodeManager = RNSharedElementNodeManager.getSharedInstance(reactContext);
     return new RNSharedElementTransition(reactContext, nodeManager);
   }
 
@@ -79,23 +85,38 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
   }
 
   @Override
+  protected void onAfterUpdateTransaction(@NonNull RNSharedElementTransition view) {
+    super.onAfterUpdateTransaction(view);
+    view.commitPendingNodes();
+  }
+
+  @Override
   public void setNodePosition(final RNSharedElementTransition view, final float nodePosition) {
     view.setNodePosition(nodePosition);
   }
 
   @Override
   public void setAnimation(final RNSharedElementTransition view, final int animation) {
-    view.setAnimation(RNSharedElementAnimation.values()[animation]);
+    view.setAnimation(RNSharedElementNativeValues.enumValue(
+        RNSharedElementAnimation.values(),
+        animation,
+        RNSharedElementAnimation.MOVE));
   }
 
   @Override
   public void setResize(final RNSharedElementTransition view, final int resize) {
-    view.setResize(RNSharedElementResize.values()[resize]);
+    view.setResize(RNSharedElementNativeValues.enumValue(
+        RNSharedElementResize.values(),
+        resize,
+        RNSharedElementResize.AUTO));
   }
 
   @Override
   public void setAlign(final RNSharedElementTransition view, final int align) {
-    view.setAlign(RNSharedElementAlign.values()[align]);
+    view.setAlign(RNSharedElementNativeValues.enumValue(
+        RNSharedElementAlign.values(),
+        align,
+        RNSharedElementAlign.AUTO));
   }
 
   @Override
@@ -117,12 +138,16 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
 
     int nodeHandle = nodeMap.getInt("nodeHandle");
     int ancestorHandle = ancestorMap.getInt("nodeHandle");
+    int nodeSurfaceId = nodeMap.hasKey("surfaceId") ? nodeMap.getInt("surfaceId") : 0;
+    int nodeGeneration = nodeMap.hasKey("mountGeneration") ? nodeMap.getInt("mountGeneration") : 0;
+    int ancestorSurfaceId = ancestorMap.hasKey("surfaceId") ? ancestorMap.getInt("surfaceId") : 0;
+    int ancestorGeneration = ancestorMap.hasKey("mountGeneration") ? ancestorMap.getInt("mountGeneration") : 0;
     // Frozen sentinel: nodeHandle == 0 means "no node" (real React tags are always > 0).
     // Clear the slot so a present->absent node releases its previous ref and drops
     // stale style/content, matching the iOS Fabric path. setItemNode(item, null) is
     // idempotent when the slot is already empty, so this adds no per-frame cost.
     if (nodeHandle == 0) {
-      view.setItemNode(item, null);
+      view.setPendingItemNode(item, null);
       return;
     }
 
@@ -132,11 +157,30 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
     ReadableMap styleConfig = jsonToReadableMap(nodeStyleJson);
 
     final ReactContext reactContext = (ReactContext) view.getContext();
-    View nodeView = resolveView(reactContext, nodeHandle);
-    View ancestorView = resolveView(reactContext, ancestorHandle);
+    View nodeView = resolveView(
+        reactContext,
+        nodeSurfaceId,
+        nodeHandle,
+        nodeGeneration);
+    View ancestorView = resolveView(
+        reactContext,
+        ancestorSurfaceId,
+        ancestorHandle,
+        ancestorGeneration);
 
-    RNSharedElementNode node = view.getNodeManager().acquire(reactContext, nodeHandle, nodeView, isParent, ancestorView, styleConfig);
-    view.setItemNode(item, node);
+    RNSharedElementNode node = view.getNodeManager().acquire(
+        reactContext,
+        nodeSurfaceId,
+        nodeHandle,
+        nodeGeneration,
+        nodeView,
+        isParent,
+        ancestorSurfaceId,
+        ancestorHandle,
+        ancestorGeneration,
+        ancestorView,
+        styleConfig);
+    view.setPendingItemNode(item, node);
   }
 
   /**
@@ -146,8 +190,15 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
    * RNSharedElementNode retry loop tolerates that and recovers.
    */
   @Nullable
-  private static View resolveView(final ReactContext reactContext, final int tag) {
+  private View resolveView(
+      final ReactContext reactContext,
+      final int surfaceId,
+      final int tag,
+      final int generation) {
     if (tag <= 0) return null;
+    if (generation > 0) {
+      return registry.resolve(surfaceId, tag, generation);
+    }
     try {
       UIManager uiManager = UIManagerHelper.getUIManager(reactContext, ViewUtil.getUIManagerType(tag));
       if (uiManager == null) return null;

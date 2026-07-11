@@ -48,6 +48,8 @@
   _content = nil;
   _style = nil;
   _hidden = NO;
+  _hasCalledOnMeasure = NO;
+  _visibleLayoutCache = CGRectNull;
 }
 
 - (void) setHidden:(BOOL)hidden

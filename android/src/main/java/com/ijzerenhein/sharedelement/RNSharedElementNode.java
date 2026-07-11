@@ -38,7 +38,8 @@ class RNSharedElementNode {
 
   private final Context mContext;
   @Nullable private final ReactContext mReactContext;
-  private final int mReactTag;
+  private final RNSharedElementRegistry mRegistry;
+  private final RNSharedElementNodeKey mKey;
   private View mView;
   private View mAncestorView;
   private final boolean mIsParent;
@@ -55,16 +56,20 @@ class RNSharedElementNode {
   private BaseControllerListener<ImageInfo> mDraweeControllerListener;
   private Handler mRetryHandler;
 
-  RNSharedElementNode(Context context, int reactTag, View view, boolean isParent, View ancestorView, ReadableMap styleConfig) {
-    this(context, null, reactTag, view, isParent, ancestorView, styleConfig);
-  }
-
-  RNSharedElementNode(Context context, @Nullable ReactContext reactContext, int reactTag, View view, boolean isParent, View ancestorView, ReadableMap styleConfig) {
+  RNSharedElementNode(
+      Context context,
+      @Nullable ReactContext reactContext,
+      RNSharedElementRegistry registry,
+      RNSharedElementNodeKey key,
+      View view,
+      View ancestorView,
+      ReadableMap styleConfig) {
     mReactContext = reactContext;
-    mReactTag = reactTag;
+    mRegistry = registry;
+    mKey = key;
     mView = view;
     mAncestorView = ancestorView;
-    mIsParent = isParent;
+    mIsParent = key.isParent;
     mStyleConfig = styleConfig;
     mResolveStyle = new RNSharedElementStyle(styleConfig, context);
     mContext = context;
@@ -81,7 +86,11 @@ class RNSharedElementNode {
   }
 
   int getReactTag() {
-    return mReactTag;
+    return mKey.reactTag;
+  }
+
+  RNSharedElementNodeKey getKey() {
+    return mKey;
   }
 
   int addRef() {
@@ -114,9 +123,10 @@ class RNSharedElementNode {
   }
 
   void releaseHideRef() {
+    if (mHideRefCount == 0) return;
     mHideRefCount--;
     if (mHideRefCount == 0) {
-      mView.setAlpha(mHideAlpha);
+      if (mView != null) mView.setAlpha(mHideAlpha);
     }
   }
 
@@ -151,6 +161,12 @@ class RNSharedElementNode {
   }
 
   View getAncestorView() {
+    if (mAncestorView == null && mKey.ancestorTag > 0) {
+      mAncestorView = resolveView(
+          mKey.ancestorSurfaceId,
+          mKey.ancestorTag,
+          mKey.ancestorGeneration);
+    }
     return mAncestorView;
   }
 
@@ -187,11 +203,20 @@ class RNSharedElementNode {
    */
   @Nullable
   private View resolveViewFromTag() {
-    if (mReactContext == null || mReactTag <= 0) return null;
+    return resolveView(mKey.surfaceId, mKey.reactTag, mKey.mountGeneration);
+  }
+
+  @Nullable
+  private View resolveView(int surfaceId, int reactTag, int mountGeneration) {
+    if (reactTag <= 0) return null;
+    if (mountGeneration > 0) {
+      return mRegistry.resolve(surfaceId, reactTag, mountGeneration);
+    }
+    if (mReactContext == null) return null;
     try {
-      UIManager uiManager = UIManagerHelper.getUIManager(mReactContext, ViewUtil.getUIManagerType(mReactTag));
+      UIManager uiManager = UIManagerHelper.getUIManager(mReactContext, ViewUtil.getUIManagerType(reactTag));
       if (uiManager == null) return null;
-      return uiManager.resolveView(mReactTag);
+      return uiManager.resolveView(reactTag);
     } catch (IllegalViewOperationException e) {
       return null;
     } catch (Exception e) {
@@ -205,7 +230,13 @@ class RNSharedElementNode {
    * fill in any slot that is still null without disturbing already-resolved ones.
    */
   void resolveOnMount(@Nullable View view, @Nullable View ancestorView) {
-    if (mView == null && view != null) mView = view;
+    if (mView == null && view != null) {
+      mView = view;
+      if (mHideRefCount > 0) {
+        mHideAlpha = view.getAlpha();
+        view.setAlpha(0);
+      }
+    }
     if (mAncestorView == null && ancestorView != null) mAncestorView = ancestorView;
   }
 
@@ -233,7 +264,13 @@ class RNSharedElementNode {
     int height = view.getHeight();
     if (width == 0 && height == 0) return false;
     Matrix transform = RNSharedElementStyle.getAbsoluteViewTransform(view);
-    Matrix ancestorTransform = RNSharedElementStyle.getAbsoluteViewTransform(mAncestorView);
+    View ancestorView = getAncestorView();
+    if (ancestorView == null) {
+      if (mKey.ancestorTag > 0) return false;
+      ancestorView = view.getRootView();
+      if (ancestorView == null) ancestorView = view;
+    }
+    Matrix ancestorTransform = RNSharedElementStyle.getAbsoluteViewTransform(ancestorView);
     if ((transform == null) || (ancestorTransform == null)) return false;
     Rect frame = new Rect(left, top, left + width, top + height);
 
@@ -241,7 +278,7 @@ class RNSharedElementNode {
     RNSharedElementStyle style = new RNSharedElementStyle(mStyleConfig, mContext);
     RNSharedElementStyle.getLayoutOnScreen(view, style.layout);
     style.frame = frame;
-    RNSharedElementStyle.getLayoutOnScreen(mAncestorView, style.ancestorLayout);
+    RNSharedElementStyle.getLayoutOnScreen(ancestorView, style.ancestorLayout);
     style.ancestorTransform = ancestorTransform;
 
     // Get opacity

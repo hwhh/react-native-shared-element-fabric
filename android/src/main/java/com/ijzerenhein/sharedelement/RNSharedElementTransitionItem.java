@@ -70,6 +70,8 @@ class RNSharedElementTransitionItem {
     mStyle = null;
     mNeedsContent = (node != null);
     mContent = null;
+    mClippedLayoutCache = null;
+    mHasCalledOnMeasure = false;
     if (mNode != null) {
       if (mHidden) mNode.addHideRef();
     }
@@ -123,11 +125,16 @@ class RNSharedElementTransitionItem {
     if (mClippedLayoutCache != null) return mClippedLayoutCache;
     if (mStyle == null) return null;
 
-    View ancestorView = mNode.getAncestorView();
+    View ancestorView = mNode != null ? mNode.getAncestorView() : null;
+    View view = getView();
+    if (view == null) {
+      mClippedLayoutCache = new RectF(mStyle.layout);
+      return mClippedLayoutCache;
+    }
 
     // Get visible area (some parts may be clipped in a scrollview or something)
     RectF clippedLayout = new RectF(mStyle.layout);
-    ViewParent parentView = getView().getParent();
+    ViewParent parentView = view.getParent();
     RectF bounds = new RectF();
     while (parentView != null) {
       if (!(parentView instanceof ViewGroup)) break;
@@ -156,7 +163,7 @@ class RNSharedElementTransitionItem {
           break;
         }
       }
-      if (parentView == ancestorView) {
+      if (ancestorView != null && parentView == ancestorView) {
         break;
       }
       parentView = parentView.getParent();

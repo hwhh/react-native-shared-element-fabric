@@ -59,8 +59,30 @@ static __weak RCTBridge* _rnseSharedBridge = nil;
   return NO;
 }
 
-// Signature matches the generated NativeRNSharedElementTransitionModuleSpec on
-// new arch, and works as a legacy promise method on old arch.
+// Codegen represents typed object arguments as C++ wrappers on iOS. Treating
+// that wrapper as NSDictionary happens to compile (Objective-C selectors do not
+// encode parameter types), but ARC then tries to retain a C++ reference and
+// aborts at runtime. Keep the generated signature exact on Fabric and retain a
+// dictionary implementation for legacy-architecture consumers.
+#ifdef RCT_NEW_ARCH_ENABLED
+RCT_EXPORT_METHOD(configure:(JS::NativeRNSharedElementTransitionModule::RNSharedElementConfigureOptions&)config
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+{
+  NSMutableArray<NSArray<NSString*>*>* imageResolvers = [NSMutableArray array];
+  for (auto imageResolver : config.imageResolvers()) {
+    NSMutableArray<NSString*>* path = [NSMutableArray array];
+    for (NSString* name : imageResolver) {
+      if (name != nil) {
+        [path addObject:name];
+      }
+    }
+    [imageResolvers addObject:[path copy]];
+  }
+  [RNSharedElementNode setImageResolvers:[imageResolvers copy]];
+  resolve(@(YES));
+}
+#else
 RCT_EXPORT_METHOD(configure:(NSDictionary*)config
                   resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
@@ -71,6 +93,7 @@ RCT_EXPORT_METHOD(configure:(NSDictionary*)config
   }
   resolve(@(YES));
 }
+#endif
 
 #ifdef RCT_NEW_ARCH_ENABLED
 - (std::shared_ptr<TurboModule>)getTurboModule:(const ObjCTurboModule::InitParams&)params

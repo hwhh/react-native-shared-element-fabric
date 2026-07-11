@@ -1,73 +1,87 @@
 import * as React from "react";
-import { View, findNodeHandle } from "react-native";
 import type { ViewProps } from "react-native";
 
-import type {
-  SharedElementNode,
-  SharedElementParentInstance,
-} from "./types";
+import { RNSharedElementHostView } from "./RNSharedElementHostView";
+import type { SharedElementNodeEvent } from "./specs/RNSharedElementHostNativeComponent";
+import type { SharedElementNode } from "./types";
 
-export type SharedElementProps = ViewProps & {
-  children: React.ReactNode;
-  onNode?: (node: SharedElementNode | null) => void;
-};
+export { nodeFromRef } from "./nodeFromRef";
 
-type NativeNodeRef = Parameters<typeof findNodeHandle>[0];
+export type SharedElementProps = ViewProps &
+  Readonly<{
+    children: React.ReactNode;
+    onNode?: (node: SharedElementNode | null) => void;
+  }>;
 
-export function nodeFromRef(
-  ref: NativeNodeRef,
-  isParent = false,
-  parentInstance?: SharedElementParentInstance
-): SharedElementNode | null {
-  const nodeHandle = ref ? findNodeHandle(ref) : undefined;
-  return nodeHandle
-    ? {
-        ref,
-        nodeHandle,
-        isParent,
-        parentInstance,
-      }
-    : null;
-}
+export class SharedElement extends React.PureComponent<SharedElementProps> {
+  private hostRef: React.ElementRef<typeof RNSharedElementHostView> | null = null;
+  private registration: SharedElementNodeEvent | null = null;
+  private node: SharedElementNode | null = null;
 
-export class SharedElement extends React.Component<SharedElementProps> {
-  componentDidUpdate(prevProps: SharedElementProps) {
-    if (!prevProps.onNode && this.props.onNode && this._node) {
-      this.props.onNode(this._node);
+  componentDidUpdate(previous: SharedElementProps) {
+    if (previous.onNode !== this.props.onNode && this.node) {
+      this.props.onNode?.(this.node);
     }
   }
 
-  private _node: SharedElementNode | null = null;
+  componentWillUnmount() {
+    this.publish(null);
+  }
 
-  private onSetRef = (ref: React.ElementRef<typeof View> | null) => {
-    this._node = nodeFromRef(ref, true, this);
-    if (this.props.onNode) {
-      this.props.onNode(this._node);
+  private publish(node: SharedElementNode | null) {
+    if (
+      this.node?.nodeHandle === node?.nodeHandle &&
+      this.node?.surfaceId === node?.surfaceId &&
+      this.node?.mountGeneration === node?.mountGeneration
+    ) {
+      return;
     }
+    this.node = node;
+    this.props.onNode?.(node);
+  }
+
+  private updateNode() {
+    const ref = this.hostRef;
+    const registration = this.registration;
+    if (!ref || !registration) {
+      this.publish(null);
+      return;
+    }
+    this.publish({
+      ref,
+      nodeHandle: registration.nodeHandle,
+      surfaceId: registration.surfaceId,
+      mountGeneration: registration.mountGeneration,
+      isParent: true,
+    });
+  }
+
+  private onSetRef = (
+    ref: React.ElementRef<typeof RNSharedElementHostView> | null
+  ) => {
+    this.hostRef = ref;
+    if (!ref) this.registration = null;
+    this.updateNode();
+  };
+
+  private onSharedElementNode = (event: {
+    nativeEvent: SharedElementNodeEvent;
+  }) => {
+    this.registration = event.nativeEvent;
+    this.updateNode();
   };
 
   render() {
-    const {
-      onNode: _onNode,
-      children,
-      ...otherProps
-    } = this.props;
-    // Inject collapsable={false} into the child: Fabric view-flattening
-    // otherwise splits the child into sibling fragments (background view +
-    // hoisted content views) inside our wrapper, so the resolved node's native
-    // subtree loses its content and the clone flies blank/style-only.
-    const child = React.Children.count(children) === 1 ? React.Children.only(children) : null;
-    const content =
-      child && React.isValidElement(child) && typeof child.type !== "string"
-        ? React.cloneElement(
-            child as React.ReactElement<{ collapsable?: boolean }>,
-            { collapsable: false }
-          )
-        : children;
+    const { onNode: _onNode, children, ...viewProps } = this.props;
     return (
-      <View ref={this.onSetRef} collapsable={false} {...otherProps}>
-        {content}
-      </View>
+      <RNSharedElementHostView
+        {...viewProps}
+        ref={this.onSetRef}
+        collapsable={false}
+        onSharedElementNode={this.onSharedElementNode}
+      >
+        {children}
+      </RNSharedElementHostView>
     );
   }
 }

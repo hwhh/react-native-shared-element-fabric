@@ -36,6 +36,7 @@ const files = new Set(packed.files.map((file) => file.path));
 const required = [
   ...exportedFiles,
   "src/specs/RNSharedElementTransitionNativeComponent.ts",
+  "src/specs/RNSharedElementHostNativeComponent.ts",
   "src/specs/NativeRNSharedElementTransitionModule.ts",
   "RNSharedElement.podspec",
   "android/build.gradle",

@@ -15,6 +15,8 @@ import type {
 
 export type PreparedSharedElementNode = Readonly<{
   nodeHandle: number;
+  surfaceId: number;
+  mountGeneration: number;
   isParent: boolean;
   nodeStyle: string;
 }>;
@@ -80,11 +82,19 @@ export function prepareNode(
   platform: typeof Platform.OS = Platform.OS
 ): PreparedSharedElementNode {
   if (!node) {
-    return { nodeHandle: 0, isParent: false, nodeStyle: "" };
+    return {
+      nodeHandle: 0,
+      surfaceId: 0,
+      mountGeneration: 0,
+      isParent: false,
+      nodeStyle: "",
+    };
   }
 
   return {
     nodeHandle: node.nodeHandle,
+    surfaceId: node.surfaceId ?? 0,
+    mountGeneration: node.mountGeneration ?? 0,
     isParent: node.isParent,
     nodeStyle:
       platform === "android" ? JSON.stringify(androidNodeStyle(node)) : "",

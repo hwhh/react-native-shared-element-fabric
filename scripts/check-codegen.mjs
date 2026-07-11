@@ -13,6 +13,7 @@ try {
   execFileSync(process.execPath, [
     cli,
     schemaPath,
+    "src/specs/RNSharedElementHostNativeComponent.ts",
     "src/specs/NativeRNSharedElementTransitionModule.ts",
     "src/specs/RNSharedElementTransitionNativeComponent.ts",
   ]);
@@ -20,12 +21,16 @@ try {
   const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
   const nativeModule = schema.modules?.NativeRNSharedElementTransitionModule;
   const component = schema.modules?.RNSharedElementTransition;
+  const host = schema.modules?.RNSharedElementHost;
 
   if (nativeModule?.moduleName !== "RNSharedElementTransitionModule") {
     throw new Error("The configuration TurboModule is missing from codegen output");
   }
   if (!component?.components?.RNSharedElementTransition) {
     throw new Error("The RNSharedElementTransition component is missing from codegen output");
+  }
+  if (!host?.components?.RNSharedElementHost) {
+    throw new Error("The RNSharedElementHost component is missing from codegen output");
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true });
