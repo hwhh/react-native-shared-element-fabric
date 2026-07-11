@@ -3,10 +3,12 @@ import { View, findNodeHandle } from "react-native";
 
 import {
   RNSharedElementTransition,
-  RNSharedElementNodeConfig,
-  RNSharedElementAnimation,
-  RNSharedElementResize,
+} from "./web/index.web";
+import type {
   RNSharedElementAlign,
+  RNSharedElementAnimation,
+  RNSharedElementNodeConfig,
+  RNSharedElementResize,
 } from "./web/index.web";
 
 type PropsType = {
@@ -18,7 +20,7 @@ type PropsType = {
     node: RNSharedElementNodeConfig | null;
     ancestor: RNSharedElementNodeConfig | null;
   };
-  nodePosition: number | any;
+  nodePosition: number;
   animation: RNSharedElementAnimation;
   resize: RNSharedElementResize;
   align: RNSharedElementAlign;
@@ -58,9 +60,10 @@ export class RNSharedElementTransitionView extends React.Component<
     this.state.transition.destroy();
   }
 
-  private onSetRef = (ref: any) => {
+  private onSetRef = (ref: React.ElementRef<typeof View> | null) => {
     if (!ref) return;
-    const element: any = ref ? findNodeHandle(ref) : null;
+    const element: unknown = findNodeHandle(ref);
+    if (!(element instanceof HTMLElement)) return;
     const { transition } = this.state;
     transition.element = element;
   };

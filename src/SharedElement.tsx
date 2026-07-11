@@ -1,24 +1,30 @@
 import * as React from "react";
-import { View, findNodeHandle, ViewProps } from "react-native";
+import { View, findNodeHandle } from "react-native";
+import type { ViewProps } from "react-native";
 
-import { SharedElementNode } from "./types";
+import type {
+  SharedElementNode,
+  SharedElementParentInstance,
+} from "./types";
 
 export type SharedElementProps = ViewProps & {
   children: React.ReactNode;
-  onNode: (node: SharedElementNode | null) => void;
+  onNode?: (node: SharedElementNode | null) => void;
 };
 
+type NativeNodeRef = Parameters<typeof findNodeHandle>[0];
+
 export function nodeFromRef(
-  ref: any,
-  isParent?: boolean,
-  parentInstance?: any
+  ref: NativeNodeRef,
+  isParent = false,
+  parentInstance?: SharedElementParentInstance
 ): SharedElementNode | null {
   const nodeHandle = ref ? findNodeHandle(ref) : undefined;
   return nodeHandle
     ? {
         ref,
         nodeHandle,
-        isParent: isParent || false,
+        isParent,
         parentInstance,
       }
     : null;
@@ -33,7 +39,7 @@ export class SharedElement extends React.Component<SharedElementProps> {
 
   private _node: SharedElementNode | null = null;
 
-  private onSetRef = (ref: any) => {
+  private onSetRef = (ref: React.ElementRef<typeof View> | null) => {
     this._node = nodeFromRef(ref, true, this);
     if (this.props.onNode) {
       this.props.onNode(this._node);
@@ -42,7 +48,7 @@ export class SharedElement extends React.Component<SharedElementProps> {
 
   render() {
     const {
-      onNode, //eslint-disable-line @typescript-eslint/no-unused-vars
+      onNode: _onNode,
       children,
       ...otherProps
     } = this.props;
@@ -53,7 +59,10 @@ export class SharedElement extends React.Component<SharedElementProps> {
     const child = React.Children.count(children) === 1 ? React.Children.only(children) : null;
     const content =
       child && React.isValidElement(child) && typeof child.type !== "string"
-        ? React.cloneElement(child as React.ReactElement<any>, { collapsable: false })
+        ? React.cloneElement(
+            child as React.ReactElement<{ collapsable?: boolean }>,
+            { collapsable: false }
+          )
         : children;
     return (
       <View ref={this.onSetRef} collapsable={false} {...otherProps}>

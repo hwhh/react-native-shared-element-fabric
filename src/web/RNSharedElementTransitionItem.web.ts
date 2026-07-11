@@ -1,7 +1,7 @@
-import { RNSharedElementContent } from "./RNSharedElementContent.web";
-import { RNSharedElementNode } from "./RNSharedElementNode.web";
-import { RNSharedElementNodeManager } from "./RNSharedElementNodeManager.web";
-import { RNSharedElementStyle } from "./RNSharedElementStyle.web";
+import type { RNSharedElementContent } from "./RNSharedElementContent.web";
+import type { RNSharedElementNode } from "./RNSharedElementNode.web";
+import type { RNSharedElementNodeManager } from "./RNSharedElementNodeManager.web";
+import type { RNSharedElementStyle } from "./RNSharedElementStyle.web";
 
 export class RNSharedElementTransitionItem {
   private _hidden: boolean = false;

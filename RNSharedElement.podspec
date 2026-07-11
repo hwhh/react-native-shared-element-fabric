@@ -13,9 +13,9 @@ Pod::Spec.new do |s|
 
   s.authors      = package['author']
   s.homepage     = package['homepage']
-  s.platforms    = { :ios => "15.1" }
+  s.platforms    = { :ios => "16.4" }
 
-  s.source       = { :git => "https://github.com/IjzerenHein/react-native-shared-element.git", :tag => "v#{s.version}" }
+  s.source       = { :git => "https://github.com/hwhh/react-native-shared-element-fabric.git", :tag => "v#{s.version}" }
   # Include .mm for the Fabric component view + TurboModule (new arch).
   s.source_files = "ios/**/*.{h,m,mm}"
   s.requires_arc = true

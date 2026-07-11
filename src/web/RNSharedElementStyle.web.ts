@@ -1,6 +1,7 @@
-import { Color, parseColor, interpolateColor } from "./Color.web";
+import { parseColor, interpolateColor } from "./Color.web";
+import type { Color } from "./Color.web";
 import { Rect } from "./Rect.web";
-import { CSSStyleDeclaration } from "./types";
+import type { CSSStyleDeclaration } from "./types";
 
 /*int backgroundColor = Color.TRANSPARENT;
     float opacity = 1;
@@ -54,7 +55,7 @@ export class RNSharedElementStyle {
       position
     );
     return new RNSharedElementStyle(layout, {
-      ...style1,
+      ...style1.style,
       opacity: interpolate(style1.opacity, style2.opacity, position),
       backgroundColor: interpolateColor(
         style1.backgroundColor,

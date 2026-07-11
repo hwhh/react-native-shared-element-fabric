@@ -6,15 +6,17 @@ import { RNSharedElementTransitionItem } from "./RNSharedElementTransitionItem.w
 import { RNSharedElementView } from "./RNSharedElementView.web";
 import { Rect } from "./Rect.web";
 import {
-  RNSharedElementNodeConfig,
   RNSharedElementAnimation,
   RNSharedElementResize,
   RNSharedElementAlign,
-  IHTMLElement,
 } from "./types";
+import type { IHTMLElement, RNSharedElementNodeConfig } from "./types";
 
 export class RNSharedElementTransition {
-  private items = [
+  private readonly items: [
+    RNSharedElementTransitionItem,
+    RNSharedElementTransitionItem,
+  ] = [
     new RNSharedElementTransitionItem(
       RNSharedElementNodeManager.getInstance(),
       "start"
@@ -30,7 +32,10 @@ export class RNSharedElementTransition {
   public nodePosition: number = 0;
   public element: IHTMLElement | null = null;
   private layout: Rect = Rect.empty;
-  private views: (RNSharedElementView | null)[] = [null, null];
+  private views: [RNSharedElementView | null, RNSharedElementView | null] = [
+    null,
+    null,
+  ];
 
   public destroy() {
     this.element = null;

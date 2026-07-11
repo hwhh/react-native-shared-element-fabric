@@ -1,8 +1,17 @@
+import type * as React from "react";
+
+export type SharedElementParentInstance = Readonly<{
+  props: Readonly<{
+    children?: React.ReactNode;
+  }>;
+}>;
+
 export type SharedElementNode = {
-  ref: any;
+  ref: unknown;
   nodeHandle: number;
   isParent: boolean;
-  parentInstance: any;
+  /** @deprecated Internal compatibility data; native endpoint hosts supersede it. */
+  parentInstance?: SharedElementParentInstance;
 };
 
 export type SharedElementAnimation = "move" | "fade" | "fade-in" | "fade-out";

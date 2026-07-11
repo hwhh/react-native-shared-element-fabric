@@ -5,14 +5,19 @@ export interface IRect {
   readonly height: number;
 }
 
-export type CSSStyleDeclaration = any;
+export type CSSStyleDeclaration = Readonly<{
+  opacity: string | number;
+  backgroundColor: string | number[];
+  backgroundImage: string;
+  backgroundSize: string;
+}>;
 
 export type IHTMLElement = HTMLElement;
 
 export type RNSharedElementNodeConfig = {
   nodeHandle: IHTMLElement;
   isParent: boolean;
-  nodeStyle: any;
+  nodeStyle: Readonly<Record<string, unknown>>;
 };
 
 export enum RNSharedElementAnimation {

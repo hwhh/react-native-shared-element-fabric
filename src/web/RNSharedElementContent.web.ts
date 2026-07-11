@@ -1,5 +1,5 @@
 import { Rect } from "./Rect.web";
-import { IHTMLElement } from "./types";
+import type { IHTMLElement } from "./types";
 
 export class RNSharedElementContent {
   public readonly element: IHTMLElement;

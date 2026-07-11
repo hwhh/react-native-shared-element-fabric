@@ -10,15 +10,19 @@ import { TurboModuleRegistry } from "react-native";
  * so the old `NativeModules.RNSharedElementTransition.configure(...)` path is
  * dead; configure now lives here.
  *
- * `config` is typed as Object (UnsafeObject) so the freeform
- * `{ imageResolvers: string[][] }` payload passes through untyped — it is only
- * consumed natively on iOS.
+ * The configuration wire is deliberately narrow and codegen-safe. Android
+ * currently treats it as a no-op; iOS uses the resolver paths for supported
+ * third-party image views.
  *
  * Uses the nullable `get` (NOT getEnforcing) so web / unlinked builds yield null
  * and the existing "not available" warning path still fires.
  */
+export type RNSharedElementConfigureOptions = Readonly<{
+  imageResolvers: readonly (readonly string[])[];
+}>;
+
 export interface Spec extends TurboModule {
-  configure(config: Object): Promise<boolean>;
+  configure(config: RNSharedElementConfigureOptions): Promise<boolean>;
 }
 
 export default TurboModuleRegistry.get<Spec>("RNSharedElementTransitionModule");

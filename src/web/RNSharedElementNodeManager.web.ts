@@ -1,5 +1,5 @@
 import { RNSharedElementNode } from "./RNSharedElementNode.web";
-import { IHTMLElement } from "./types";
+import type { IHTMLElement } from "./types";
 
 export class RNSharedElementNodeManager {
   private nodes = new Map<HTMLElement, RNSharedElementNode>();

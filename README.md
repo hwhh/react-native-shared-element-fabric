@@ -4,12 +4,10 @@ Native shared element transition _"primitives"_ for react-native 💫
 
 > **New Architecture (Fabric) fork.** This is a maintained fork of
 > [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element)
-> that runs on React Native's New Architecture (Fabric). It is proven working on
-> **Expo SDK 57 / React Native 0.86** on **both iOS and Android**, driving the
-> primitive directly _and_ via the
-> [react-navigation-shared-element](../rnav-shared-element) v7/v8 binding — the
-> shared element flies, resizes and cross-fades with correct rounded corners on
-> all four surfaces. The public API is unchanged from upstream.
+> targeting **Expo SDK 57 / React Native 0.86**. The native primitive preserves
+> the upstream animation, resize, alignment, clipping, and measurement API. The
+> Fabric port is being qualified on both iOS and Android; see the verification
+> commands below for the executable package contract.
 
 This library in itself is not a Navigation- or Router library. Instead, it provides a set of comprehensive full native building blocks for performing shared element transitions in Router- or Transition libraries. If you are looking for the React Navigation binding, use the companion package [`react-navigation-shared-element`](../rnav-shared-element).
 
@@ -50,7 +48,7 @@ hard requirement.
 | ----------------- | --------------------------------------------------------------------- |
 | Architecture      | New Architecture (Fabric) — required                                  |
 | React Native      | 0.86 (validated on Expo SDK 57)                                       |
-| iOS               | Deployment target **15.1** minimum                                    |
+| iOS               | Deployment target **16.4** minimum                                    |
 | C++               | **C++20** (`CLANG_CXX_LANGUAGE_STANDARD = c++20`) — pulled in by the React renderer headers |
 | Peer dependencies | `react`, `react-native`                                               |
 
@@ -121,7 +119,7 @@ If you are coming from the upstream (old-architecture) package:
 
 1. **Enable the New Architecture** in the host app (Expo SDK 57 / RN 0.86 has it on by
    default; otherwise set `newArchEnabled`).
-2. **Bump build settings:** iOS deployment target to **15.1**, and ensure the app builds
+2. **Bump build settings:** iOS deployment target to **16.4**, and ensure the app builds
    with **C++20**.
 3. **No JS changes required** — `<SharedElement>`, `<SharedElementTransition>` and
    `nodeFromRef` keep the exact same signatures.
@@ -258,6 +256,45 @@ Whenever the `<SharedElementTransition>` component is rendered, it performs the 
 
 You typically do not use this component directly, but instead use a Router or Transition-engine which provides a higher-level API. For a ready-made React Navigation binding, use [`react-navigation-shared-element`](../rnav-shared-element).
 
+### Reanimated 4 progress
+
+Reanimated is an optional progress driver, not a second shared-element renderer.
+Import it from the explicit subpath so applications that do not install Reanimated
+can continue using the root package:
+
+```tsx
+import { useSharedValue } from "react-native-reanimated";
+import { ReanimatedSharedElementTransition } from "react-native-shared-element/reanimated";
+
+const progress = useSharedValue(0);
+
+<ReanimatedSharedElementTransition
+  start={{ node: startNode, ancestor: startAncestor }}
+  end={{ node: endNode, ancestor: endAncestor }}
+  progress={progress}
+  animation="move"
+/>;
+```
+
+The shared value is mapped to the native `nodePosition` prop with
+`useAnimatedProps`; measurement, capture, endpoint visibility, clipping, and
+rendering remain in the same native engine used by React Native Animated.
+
+## Verification
+
+The repository pins Node, Yarn, React Native, React, Reanimated, and Worklets to
+the Expo SDK 57 family. Run the full package gate with:
+
+```bash
+corepack yarn install --immutable
+corepack yarn verify
+```
+
+The gate includes strict TypeScript and ESLint checks, unit tests, compiled
+exports, React Native codegen schema generation, and an inspected package
+tarball. Native rendering changes additionally require the sibling Expo 57
+harness to build and run on fresh iOS and Android runtimes.
+
 ## API Documentation
 
 ### SharedElement
@@ -289,7 +326,7 @@ The `<SharedElementTransition>` component executes a shared element transition n
 | ----------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `start`     | `{ node: SharedElementNode, ancestor: SharedElementNode }` | Start node- and ancestor                                                                                   |
 | `end`       | `{ node: SharedElementNode, ancestor: SharedElementNode }` | End node- and ancestor                                                                                     |
-| `position`  | `number` \| `Animated.Value` \| `Reanimated.Value`         | Interpolated position (0..1), between the start- and end nodes                                             |
+| `position`  | `number` \| `Animated.Value`                               | Interpolated position (0..1), between the start- and end nodes                                             |
 | `animation` | [SharedElementAnimation](#sharedelementanimation)          | Type of animation, e.g. move start element or cross-fade between start- and end elements (default = `move`) |
 | `resize`    | [SharedElementResize](#sharedelementresize)                | Resize behavior (default = `auto`)                                                                         |
 | `align`     | [SharedElementAlign](#sharedelementalign)                  | Alignment behavior (default = `auto`)                                                                      |

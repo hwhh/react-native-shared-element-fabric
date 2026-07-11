@@ -1,10 +1,10 @@
-import { RNSharedElementStyle } from "./RNSharedElementStyle.web";
+import type { RNSharedElementStyle } from "./RNSharedElementStyle.web";
 import { Rect } from "./Rect.web";
 import {
-  IHTMLElement,
   RNSharedElementAlign,
   RNSharedElementResize,
 } from "./types";
+import type { IHTMLElement } from "./types";
 
 function initElement(element: IHTMLElement): IHTMLElement {
   const { style } = element;
