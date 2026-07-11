@@ -1,20 +1,16 @@
 {
   "name": "react-native-shared-element",
-  "version": "0.9.0-rc0",
-  "description": "Native shared element transition primitives for react-native 💫",
-  "main": "build/index.js",
-  "types": "build/index.d.ts",
+  "version": "0.9.0-rc0-fabric.1",
+  "description": "Native shared element transition primitives for react-native 💫 (New-Architecture / Fabric fork)",
+  "main": "src/index.tsx",
+  "types": "src/index.tsx",
+  "react-native": "src/index.tsx",
   "sideEffects": false,
   "scripts": {
     "build": "expo-module build",
     "clean": "expo-module clean",
     "lint": "expo-module lint",
-    "test": "expo-module test",
-    "prepare_disabled": "expo-module prepare",
-    "prepublishOnly": "expo-module prepublishOnly",
-    "expo-module": "expo-module",
-    "copy-flow-typings": "mkdir -p ./build && cp ./flow-typed/index.js.flow ./build/index.js.flow",
-    "prepare": "yarn copy-flow-typings"
+    "test": "expo-module test"
   },
   "keywords": [
     "react-native-shared-element",
@@ -62,6 +58,5 @@
         "RNSharedElementTransition": "RNSharedElementTransitionComponentView"
       }
     }
-  },
-  "react-native": "src/index.tsx"
+  }
 }
