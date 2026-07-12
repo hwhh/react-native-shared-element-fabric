@@ -50,6 +50,7 @@
 }
 
 @synthesize reactTag = _reactTag;
+@synthesize nodeKey = _nodeKey;
 
 NSArray* _imageResolvers;
 
@@ -58,21 +59,24 @@ NSArray* _imageResolvers;
   _imageResolvers = imageResolvers;
 }
 
-- (instancetype)init:(NSNumber *)reactTag view:(UIView*) view isParent:(BOOL)isParent
+- (instancetype)initWithKey:(RNSharedElementNodeKey *)nodeKey view:(UIView*)view
 {
-  _reactTag = reactTag;
-  _sourceView = view;
-  _isParent = isParent;
-  _refCount = 1;
-  _hideRefCount = 0;
-  _contentRequests = nil;
-  _styleRequests = nil;
-  _displayLink = nil;
-  _hiddenView = nil;
-  _hiddenViewWasHidden = NO;
-  _resolvedSource = [RNSharedElementNodeResolvedSource sourceWithView:nil];
-  [self updateResolvedSource:YES];
-  if (_isParent) [self addStyleObservers:_sourceView];
+  if ((self = [super init])) {
+    _nodeKey = nodeKey;
+    _reactTag = @(nodeKey.reactTag);
+    _sourceView = view;
+    _isParent = nodeKey.isParent;
+    _refCount = 1;
+    _hideRefCount = 0;
+    _contentRequests = nil;
+    _styleRequests = nil;
+    _displayLink = nil;
+    _hiddenView = nil;
+    _hiddenViewWasHidden = NO;
+    _resolvedSource = [RNSharedElementNodeResolvedSource sourceWithView:nil];
+    [self updateResolvedSource:YES];
+    if (_isParent) [self addStyleObservers:_sourceView];
+  }
   return self;
 }
 

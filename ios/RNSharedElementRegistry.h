@@ -2,11 +2,14 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class RNSharedElementNodeManager;
+
 /** Window-scoped registry for Fabric endpoint hosts. */
 @interface RNSharedElementRegistry : NSObject
 
+@property (nonatomic, readonly) RNSharedElementNodeManager *nodeManager;
+
 + (nullable instancetype)registryForView:(UIView *)view create:(BOOL)create;
-+ (int32_t)surfaceIdForView:(UIView *)view;
 
 - (int32_t)registerView:(UIView *)view
               surfaceId:(int32_t)surfaceId

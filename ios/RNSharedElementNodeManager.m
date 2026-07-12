@@ -8,38 +8,43 @@
 
 @implementation RNSharedElementNodeManager
 {
-  NSMutableDictionary* _items;
-}
-
-+ (instancetype)sharedInstance
-{
-  static RNSharedElementNodeManager* sharedInstance = nil;
-  static dispatch_once_t onceToken;
-  dispatch_once(&onceToken, ^{
-    sharedInstance = [[RNSharedElementNodeManager alloc]init];
-  });
-  return sharedInstance;
+  NSMutableDictionary<RNSharedElementNodeKey*, RNSharedElementNode*>* _items;
 }
 
 - (instancetype)init
 {
-  _items = [[NSMutableDictionary alloc]init];
+  if ((self = [super init])) {
+    _items = [[NSMutableDictionary alloc] init];
+  }
   return self;
 }
 
-- (RNSharedElementNode*) acquire:(NSNumber*) reactTag view:(UIView*)view isParent:(BOOL)isParent
+- (RNSharedElementNode*)acquireKey:(RNSharedElementNodeKey*)nodeKey view:(UIView*)view
 {
   @synchronized(_items)
   {
-    RNSharedElementNode* node = [_items objectForKey:reactTag];
+    RNSharedElementNode* node = [_items objectForKey:nodeKey];
     if (node != nil) {
       node.refCount = node.refCount + 1;
       return node;
     }
-    node = [[RNSharedElementNode alloc]init:reactTag view:view isParent:isParent];
-    [_items setObject:node forKey:reactTag];
+    node = [[RNSharedElementNode alloc]initWithKey:nodeKey view:view];
+    [_items setObject:node forKey:nodeKey];
     return node;
   }
+}
+
+- (RNSharedElementNode*)acquire:(NSNumber*)reactTag view:(UIView*)view isParent:(BOOL)isParent
+{
+  RNSharedElementNodeKey* nodeKey = [[RNSharedElementNodeKey alloc]
+    initWithSurfaceId:0
+    reactTag:(int32_t)reactTag.intValue
+    mountGeneration:0
+    isParent:isParent
+    ancestorSurfaceId:0
+    ancestorTag:0
+    ancestorGeneration:0];
+  return [self acquireKey:nodeKey view:view];
 }
 
 - (long) release:(RNSharedElementNode*) node
@@ -48,9 +53,9 @@
   {
     node.refCount = node.refCount - 1;
     if (node.refCount == 0) {
-      RNSharedElementNode* dictItem = [_items objectForKey:node.reactTag];
+      RNSharedElementNode* dictItem = [_items objectForKey:node.nodeKey];
       if (dictItem == node) {
-        [_items removeObjectForKey:node.reactTag];
+        [_items removeObjectForKey:node.nodeKey];
       }
     }
     return node.refCount;

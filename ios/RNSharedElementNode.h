@@ -7,15 +7,17 @@
 #define RNSharedElementNode_h
 
 #import "RNSharedElementDelegate.h"
+#import "RNSharedElementNodeKey.h"
 
 @interface RNSharedElementNode : NSObject
 
 @property (nonatomic, readonly) NSNumber* reactTag;
 @property (nonatomic, readonly) BOOL isParent;
+@property (nonatomic, readonly) RNSharedElementNodeKey* nodeKey;
 @property (nonatomic) long refCount;
 @property (nonatomic) long hideRefCount;
 
-- (instancetype)init:(NSNumber *)reactTag view:(UIView*) view isParent:(BOOL)isParent;
+- (instancetype)initWithKey:(RNSharedElementNodeKey *)nodeKey view:(UIView*)view;
 
 - (void) requestContent:(id <RNSharedElementDelegate>) delegate;
 - (void) requestStyle:(id <RNSharedElementDelegate>) delegate;

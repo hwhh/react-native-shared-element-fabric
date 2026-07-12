@@ -47,8 +47,11 @@ using namespace facebook::react;
 
 - (void)updateEventEmitter:(const EventEmitter::Shared &)eventEmitter
 {
+  const BOOL didChangeTarget = _eventEmitter != eventEmitter;
+  if (didChangeTarget) [self rnse_unregister];
   [super updateEventEmitter:eventEmitter];
   _didEmitRegistration = NO;
+  [self rnse_registerIfPossible];
   [self rnse_emitRegistrationIfPossible];
 }
 
@@ -73,11 +76,14 @@ using namespace facebook::react;
 
 - (void)rnse_registerIfPossible
 {
-  if (_mountGeneration != 0 || self.window == nil || self.tag <= 0) return;
+  if (_mountGeneration != 0 || self.window == nil || self.tag <= 0 || !_eventEmitter) return;
+  const auto &eventTarget = _eventEmitter->getEventTarget();
+  if (!eventTarget) return;
+
   RNSharedElementRegistry *registry = [RNSharedElementRegistry registryForView:self create:YES];
   if (registry == nil) return;
 
-  _registeredSurfaceId = [RNSharedElementRegistry surfaceIdForView:self];
+  _registeredSurfaceId = (int32_t)eventTarget->getSurfaceId();
   _registeredTag = (int32_t)self.tag;
   _mountGeneration = [registry registerView:self
                                   surfaceId:_registeredSurfaceId

@@ -1,7 +1,8 @@
 #import "RNSharedElementRegistry.h"
 
 #import <objc/runtime.h>
-#import <React/RCTComponent.h>
+
+#import "RNSharedElementNodeManager.h"
 
 @interface RNSharedElementRegistryEntry : NSObject
 @property (nonatomic, weak) UIView *view;
@@ -14,6 +15,7 @@
 @implementation RNSharedElementRegistry {
   NSMutableDictionary<NSString *, RNSharedElementRegistryEntry *> *_entries;
   int32_t _nextGeneration;
+  RNSharedElementNodeManager *_nodeManager;
 }
 
 static void *RNSharedElementRegistryAssociationKey = &RNSharedElementRegistryAssociationKey;
@@ -36,21 +38,12 @@ static void *RNSharedElementRegistryAssociationKey = &RNSharedElementRegistryAss
   return registry;
 }
 
-+ (int32_t)surfaceIdForView:(UIView *)view
-{
-  UIView *current = view;
-  while (current != nil) {
-    if (RCTIsReactRootView(@(current.tag))) return (int32_t)current.tag;
-    current = current.superview;
-  }
-  return 0;
-}
-
 - (instancetype)init
 {
   if ((self = [super init])) {
     _entries = [NSMutableDictionary new];
     _nextGeneration = 0;
+    _nodeManager = [[RNSharedElementNodeManager alloc] init];
   }
   return self;
 }
@@ -95,11 +88,16 @@ static void *RNSharedElementRegistryAssociationKey = &RNSharedElementRegistryAss
                            generation:(int32_t)generation
 {
   NSAssert([NSThread isMainThread], @"Shared-element hosts resolve on the main thread");
-  RNSharedElementRegistryEntry *entry = _entries[[self keyForSurfaceId:surfaceId tag:tag]];
-  if (entry == nil || entry.generation != generation || entry.view.window == nil) {
+  NSString *key = [self keyForSurfaceId:surfaceId tag:tag];
+  RNSharedElementRegistryEntry *entry = _entries[key];
+  UIView *view = entry.view;
+  if (entry != nil && view == nil) {
+    [_entries removeObjectForKey:key];
+  }
+  if (entry == nil || entry.generation != generation || view.window == nil) {
     return nil;
   }
-  return entry.view;
+  return view;
 }
 
 @end
