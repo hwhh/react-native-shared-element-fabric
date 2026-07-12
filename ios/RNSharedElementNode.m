@@ -38,17 +38,15 @@
   long _hideRefCount;
   
   NSMutableArray* _contentRequests;
-  RNSharedElementContent* _contentCache;
-  CFTimeInterval _contentCacheTimeInterval;
   
   NSMutableArray* _styleRequests;
-  RNSharedElementStyle* _styleCache;
-  CFTimeInterval _styleCacheTimeInterval;
   
   CADisplayLink* _displayLink;
   
   __weak UIView* _sourceView;
   RNSharedElementNodeResolvedSource* _resolvedSource;
+  __weak UIView* _hiddenView;
+  BOOL _hiddenViewWasHidden;
 }
 
 @synthesize reactTag = _reactTag;
@@ -68,12 +66,10 @@ NSArray* _imageResolvers;
   _refCount = 1;
   _hideRefCount = 0;
   _contentRequests = nil;
-  _contentCache = nil;
-  _contentCacheTimeInterval = 0.0;
   _styleRequests = nil;
-  _styleCache = nil;
-  _styleCacheTimeInterval = 0.0;
   _displayLink = nil;
+  _hiddenView = nil;
+  _hiddenViewWasHidden = NO;
   _resolvedSource = [RNSharedElementNodeResolvedSource sourceWithView:nil];
   [self updateResolvedSource:YES];
   if (_isParent) [self addStyleObservers:_sourceView];
@@ -100,7 +96,6 @@ NSArray* _imageResolvers;
   
   // Remove old observers
   if (_resolvedSource.view != nil && _resolvedSource.view != resolvedSource.view) {
-    if (_hideRefCount) _resolvedSource.view.hidden = NO;
     [self removeStyleObservers: _resolvedSource.view];
   }
   if (_resolvedSource.contentView != nil && _resolvedSource.contentView != resolvedSource.contentView) {
@@ -109,7 +104,6 @@ NSArray* _imageResolvers;
   
   // Add new observers
   if (resolvedSource.view != nil && _resolvedSource.view != resolvedSource.view) {
-    if (_hideRefCount) resolvedSource.view.hidden = YES;
     [self addStyleObservers:resolvedSource.view];
   }
   if (resolvedSource.contentView != nil && _resolvedSource.contentView != resolvedSource.contentView) {
@@ -118,6 +112,31 @@ NSArray* _imageResolvers;
   
   // Update resolved source
   _resolvedSource = resolvedSource;
+  if (noReset && _hideRefCount > 0) [self acquireVisibilityLease];
+}
+
+- (UIView*)visibilityView
+{
+  return _isParent ? _sourceView : _resolvedSource.view;
+}
+
+- (void)acquireVisibilityLease
+{
+  UIView* visibilityView = [self visibilityView];
+  if (_hiddenView == visibilityView) return;
+  [self releaseVisibilityLease];
+  if (visibilityView == nil) return;
+  _hiddenView = visibilityView;
+  _hiddenViewWasHidden = visibilityView.hidden;
+  visibilityView.hidden = YES;
+}
+
+- (void)releaseVisibilityLease
+{
+  UIView* hiddenView = _hiddenView;
+  if (hiddenView != nil) hiddenView.hidden = _hiddenViewWasHidden;
+  _hiddenView = nil;
+  _hiddenViewWasHidden = NO;
 }
 
 + (RNSharedElementNodeResolvedSource*) resolveSource:(UIView*) view
@@ -221,6 +240,7 @@ NSArray* _imageResolvers;
 - (void) setRefCount:(long)refCount {
   _refCount = refCount;
   if (_refCount == 0) {
+    [self releaseVisibilityLease];
     if (_displayLink != nil) {
       [_displayLink removeFromRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
       _displayLink = nil;
@@ -238,13 +258,10 @@ NSArray* _imageResolvers;
 
 - (void) setHideRefCount:(long)refCount
 {
+  long previousRefCount = _hideRefCount;
   _hideRefCount = refCount;
-  if (_hideRefCount == 1) {
-    if (_resolvedSource.view != nil) _resolvedSource.view.hidden = YES;
-  }
-  else if (_hideRefCount == 0) {
-    if (_resolvedSource.view != nil) _resolvedSource.view.hidden = NO;
-  }
+  if (previousRefCount == 0 && _hideRefCount > 0) [self acquireVisibilityLease];
+  else if (previousRefCount > 0 && _hideRefCount == 0) [self releaseVisibilityLease];
 }
 
 - (long) hideRefCount
@@ -254,11 +271,6 @@ NSArray* _imageResolvers;
 
 - (void) requestContent:(__weak id <RNSharedElementDelegate>) delegate
 {
-  if (_contentCache != nil && ((CACurrentMediaTime() - _contentCacheTimeInterval) <= 0.3)) {
-    [delegate didLoadContent:_contentCache node:self];
-    return;
-  }
-  
   if (_contentRequests == nil) _contentRequests = [[NSMutableArray alloc]init];
   [_contentRequests addObject:delegate];
   
@@ -315,19 +327,12 @@ NSArray* _imageResolvers;
     // A bitmap participates in the existing image pipeline, so resize modes can
     // scale it while move-mode preserves the semantic start content.
     //
-    // The container's own background/border/shadow are stripped for the render
-    // and restored synchronously: the style layer of the transition draws those
-    // (interpolated per-frame), so baking them into the content would
-    // double-render them mid-flight. The mutation never reaches the screen —
-    // it is reverted before the current CATransaction commits.
+    // Capture a complete immutable raster without modifying the live source.
+    // Composite Fabric content can be distributed across private sublayers;
+    // rendering the model layer is the only synchronous path that preserves the
+    // complete subtree without a render-server round trip. The capture declares
+    // that it includes container chrome so the renderer does not double-paint it.
     CALayer* layer = view.layer;
-    CGColorRef savedBackground = CGColorRetain(layer.backgroundColor);
-    CGFloat savedBorderWidth = layer.borderWidth;
-    float savedShadowOpacity = layer.shadowOpacity;
-    layer.backgroundColor = nil;
-    layer.borderWidth = 0.0f;
-    layer.shadowOpacity = 0.0f;
-
     UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
     format.opaque = NO;
     UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
@@ -339,12 +344,11 @@ NSArray* _imageResolvers;
       [layer renderInContext:rendererContext.CGContext];
     }];
 
-    layer.backgroundColor = savedBackground;
-    layer.borderWidth = savedBorderWidth;
-    layer.shadowOpacity = savedShadowOpacity;
-    CGColorRelease(savedBackground);
-
-    content = [[RNSharedElementContent alloc]initWithData:image type:RNSharedElementContentTypeSnapshotImage insets:UIEdgeInsetsZero];
+    content = [[RNSharedElementContent alloc]
+      initWithData:image
+      type:RNSharedElementContentTypeSnapshotImage
+      insets:UIEdgeInsetsZero
+      includesChrome:YES];
   }
   
   // If the content could not be obtained, then try again later
@@ -352,9 +356,6 @@ NSArray* _imageResolvers;
     return [self updateRetryLoop];
   }
   // NSLog(@"Content fetched: %@, size: %@", content, NSStringFromCGSize(bounds.size));
-  
-  _contentCache = content;
-  _contentCacheTimeInterval = CACurrentMediaTime();
   
   NSArray* delegates = _contentRequests;
   _contentRequests = nil;
@@ -368,11 +369,6 @@ NSArray* _imageResolvers;
 
 - (void) requestStyle:(__weak id <RNSharedElementDelegate>) delegate
 {
-  if (_styleCache != nil && ((CACurrentMediaTime() - _styleCacheTimeInterval) <= 0.3)) {
-    [delegate didLoadStyle:_styleCache node:self];
-    return;
-  }
-  
   if (_styleRequests == nil) _styleRequests = [[NSMutableArray alloc]init];
   [_styleRequests addObject:delegate];
   
@@ -409,9 +405,6 @@ NSArray* _imageResolvers;
     style.contentMode = view.contentMode;
   }
   /* NSLog(@"Style fetched, window: %@, alpha: %f, hidden: %@, parent: %@, layout: %@, realSize: %@, opacity: %lf, transform: %@, borderWidth: %lf, contentMode: %ld", view.window, view.alpha, @(view.hidden), @(_isParent), NSStringFromCGRect(layout), NSStringFromCGSize(style.size), style.opacity, [RNSharedElementStyle stringFromTransform:style.transform], style.borderWidth, style.contentMode); */
-  
-  _styleCache = style;
-  _styleCacheTimeInterval = CACurrentMediaTime();
   
   NSArray* delegates = _styleRequests;
   _styleRequests = nil;

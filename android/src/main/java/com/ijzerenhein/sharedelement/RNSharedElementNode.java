@@ -99,6 +99,7 @@ class RNSharedElementNode {
 
   int releaseRef() {
     if (--mRefCount == 0) {
+      while (mHideRefCount > 0) releaseHideRef();
       removeDraweeControllerListener(mResolvedView);
       stopRetryLoop();
       mView = null;
@@ -117,6 +118,10 @@ class RNSharedElementNode {
     mHideRefCount++;
     if (mHideRefCount == 1) {
       if (mView == null) return;
+      if (mView instanceof RNSharedElementHostView) {
+        ((RNSharedElementHostView) mView).acquireVisibilityLease();
+        return;
+      }
       mHideAlpha = mView.getAlpha();
       mView.setAlpha(0);
     }
@@ -126,7 +131,11 @@ class RNSharedElementNode {
     if (mHideRefCount == 0) return;
     mHideRefCount--;
     if (mHideRefCount == 0) {
-      if (mView != null) mView.setAlpha(mHideAlpha);
+      if (mView instanceof RNSharedElementHostView) {
+        ((RNSharedElementHostView) mView).releaseVisibilityLease();
+      } else if (mView != null) {
+        mView.setAlpha(mHideAlpha);
+      }
     }
   }
 
@@ -233,8 +242,12 @@ class RNSharedElementNode {
     if (mView == null && view != null) {
       mView = view;
       if (mHideRefCount > 0) {
-        mHideAlpha = view.getAlpha();
-        view.setAlpha(0);
+        if (view instanceof RNSharedElementHostView) {
+          ((RNSharedElementHostView) view).acquireVisibilityLease();
+        } else {
+          mHideAlpha = view.getAlpha();
+          view.setAlpha(0);
+        }
       }
     }
     if (mAncestorView == null && ancestorView != null) mAncestorView = ancestorView;

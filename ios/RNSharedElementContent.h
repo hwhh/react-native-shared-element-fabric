@@ -13,8 +13,13 @@
 @property (nonatomic, readonly) id data;
 @property (nonatomic, readonly) RNSharedElementContentType type;
 @property (nonatomic, readonly) UIEdgeInsets insets;
+@property (nonatomic, readonly) BOOL includesChrome;
 
 - (instancetype)initWithData:(id) data type:(RNSharedElementContentType)type insets:(UIEdgeInsets)insets;
+- (instancetype)initWithData:(id)data
+                        type:(RNSharedElementContentType)type
+                      insets:(UIEdgeInsets)insets
+              includesChrome:(BOOL)includesChrome;
 - (NSString*) typeName;
 
 + (BOOL) isKindOfImageView:(UIView*) view;

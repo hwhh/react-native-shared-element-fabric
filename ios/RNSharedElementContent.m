@@ -12,23 +12,41 @@
 
 - (instancetype)initWithData:(id) data type:(RNSharedElementContentType)type insets:(UIEdgeInsets)insets
 {
+  return [self initWithData:data type:type insets:insets includesChrome:NO];
+}
+
+- (instancetype)initWithData:(id)data
+                        type:(RNSharedElementContentType)type
+                      insets:(UIEdgeInsets)insets
+              includesChrome:(BOOL)includesChrome
+{
   _data = data;
   _type = type;
   _insets = insets;
+  _includesChrome = includesChrome;
   return self;
+}
+
++ (UIImageView*)findImageView:(UIView*)view depth:(NSUInteger)depth
+{
+  if ([view isKindOfClass:[UIImageView class]]) return (UIImageView*)view;
+  if (depth == 0) return nil;
+  for (UIView* subview in view.subviews) {
+    UIImageView* imageView = [self findImageView:subview depth:depth - 1];
+    if (imageView != nil) return imageView;
+  }
+  return nil;
 }
 
 + (BOOL) isKindOfImageView:(UIView*) view
 {
   NSString* className = NSStringFromClass(view.class);
-  return (
-          [view isKindOfClass:[UIImageView class]] ||
-          [className isEqualToString:@"RCTImageView"] ||
-          // Fabric image component. Its inner UIImageView is the first subview,
-          // which -imageViewFromView: descends into below.
-          [className isEqualToString:@"RCTImageComponentView"] ||
-          [className isEqualToString:@"ExpoImage.ImageView"]
-          );
+  BOOL knownImageHost =
+    [className isEqualToString:@"RCTImageView"] ||
+    [className isEqualToString:@"RCTImageComponentView"] ||
+    [className isEqualToString:@"ExpoImage.ImageView"];
+  return [view isKindOfClass:[UIImageView class]] ||
+    (knownImageHost && [self findImageView:view depth:4] != nil);
 }
 
 + (UIImageView*) imageViewFromView:(UIView*) view
@@ -36,9 +54,7 @@
   if ([view isKindOfClass:[UIImageView class]]) {
     return (UIImageView*) view;
   } else if ([RNSharedElementContent isKindOfImageView:view]) {
-    // Both react-native and expo-image have a UIImageView
-    // as the first child.
-    return (UIImageView*) view.subviews.firstObject;
+    return [self findImageView:view depth:4];
   } else {
     // Error
     return nil;

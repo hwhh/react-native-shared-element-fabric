@@ -522,14 +522,16 @@
   return clipInsets;
 }
 
-- (void) applyStyle:(RNSharedElementStyle*)style view:(UIView*)view
+- (void)applyStyle:(RNSharedElementStyle*)style
+              view:(UIView*)view
+   suppressChrome:(BOOL)suppressChrome
 {
   CALayer *layer = view.layer;
   
   layer.opacity = style.opacity;
-  layer.backgroundColor = style.backgroundColor.CGColor;
-  layer.borderWidth = style.borderWidth;
-  layer.borderColor = style.borderColor.CGColor;
+  layer.backgroundColor = suppressChrome ? UIColor.clearColor.CGColor : style.backgroundColor.CGColor;
+  layer.borderWidth = suppressChrome ? 0.0f : style.borderWidth;
+  layer.borderColor = suppressChrome ? UIColor.clearColor.CGColor : style.borderColor.CGColor;
   layer.shadowOpacity = style.shadowOpacity;
   layer.shadowRadius = style.shadowRadius;
   layer.shadowOffset = style.shadowOffset;
@@ -672,7 +674,12 @@
   // background color, and shadow. Because of the shadow, the view itsself
   // does not mask its bounds, otherwise the shadow isn't visible.
   _outerStyleView.frame = interpolatedLayout;
-  [self applyStyle:interpolatedStyle view:_outerStyleView];
+  BOOL contentIncludesChrome = _animation == RNSharedElementAnimationMove
+    ? startItem.content.includesChrome
+    : (startItem.content.includesChrome || endItem.content.includesChrome);
+  [self applyStyle:interpolatedStyle
+              view:_outerStyleView
+   suppressChrome:contentIncludesChrome];
   
   // Update inner clip view. This view holds the image/content views
   // inside and clips their content.

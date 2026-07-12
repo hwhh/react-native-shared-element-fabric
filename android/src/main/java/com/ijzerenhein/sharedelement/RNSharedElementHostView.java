@@ -10,6 +10,8 @@ final class RNSharedElementHostView extends ReactViewGroup {
   private final RNSharedElementRegistry registry;
   private int surfaceId;
   private int generation;
+  private int visibilityLeaseCount;
+  private float requestedAlpha = 1.0f;
 
   RNSharedElementHostView(
       ThemedReactContext context,
@@ -31,7 +33,33 @@ final class RNSharedElementHostView extends ReactViewGroup {
   }
 
   void dispose() {
+    clearVisibilityLeases();
     unregister();
+  }
+
+  @Override
+  public void setAlpha(float alpha) {
+    requestedAlpha = alpha;
+    super.setAlpha(visibilityLeaseCount > 0 ? 0.0f : alpha);
+  }
+
+  void acquireVisibilityLease() {
+    visibilityLeaseCount++;
+    if (visibilityLeaseCount != 1) return;
+    requestedAlpha = super.getAlpha();
+    super.setAlpha(0.0f);
+  }
+
+  void releaseVisibilityLease() {
+    if (visibilityLeaseCount == 0) return;
+    visibilityLeaseCount--;
+    if (visibilityLeaseCount == 0) super.setAlpha(requestedAlpha);
+  }
+
+  private void clearVisibilityLeases() {
+    if (visibilityLeaseCount == 0) return;
+    visibilityLeaseCount = 0;
+    super.setAlpha(requestedAlpha);
   }
 
   private void registerAndEmit() {
