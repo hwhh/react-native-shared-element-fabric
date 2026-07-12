@@ -94,6 +94,10 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
 {
   [self rnse_resetAppliedSlots];
   _transition = [[RNSharedElementTransition alloc] initWithNodeManager:nodeManager];
+  // Fabric props arrive after construction. Start silently restored so the
+  // first real transitionId cannot restore the constructor's synthetic
+  // session 0 and emit a phantom lifecycle event.
+  _transition.active = NO;
   _transition.frame = self.bounds;
   _transition.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
