@@ -16,6 +16,7 @@
 #define ITEM_END_ANCESTOR 1
 #define ITEM_START 2
 #define ITEM_END 3
+#define RNSE_CAPTURE_TIMEOUT_SECONDS 1.25
 
 #ifdef DEBUG
 #define DebugLog(...) NSLog(__VA_ARGS__)
@@ -26,6 +27,9 @@
 @interface RNSharedElementTransition ()
 - (void)setNode:(RNSharedElementNode*)node forItemAtIndex:(NSUInteger)index;
 - (void)reloadContentRenderers;
+- (void)cancelCaptureDeadline;
+- (void)ensureCaptureDeadline;
+- (void)cancelPendingRequests;
 @end
 
 @implementation RNSharedElementTransition
@@ -43,6 +47,10 @@
   BOOL _endReadyEmitted;
   BOOL _readyEmitted;
   BOOL _restoredEmitted;
+  BOOL _captureDeadlineScheduled;
+  BOOL _captureFailureEmitted;
+  NSUInteger _captureDeadlineGeneration;
+  NSInteger _failedTransitionId;
 }
 
 - (instancetype)initWithNodeManager:(RNSharedElementNodeManager*)nodeManager
@@ -63,6 +71,10 @@
     _reactFrameSet = NO;
     _initialLayoutPassCompleted = NO;
     _initialVisibleAncestorIndex = -1;
+    _captureDeadlineScheduled = NO;
+    _captureFailureEmitted = NO;
+    _captureDeadlineGeneration = 0;
+    _failedTransitionId = NSNotFound;
     self.userInteractionEnabled = NO;
     
     _outerStyleView = [[UIImageView alloc]init];
@@ -92,11 +104,9 @@
 
 - (void)removeFromSuperview
 {
+  [self cancelCaptureDeadline];
+  [self cancelPendingRequests];
   [super removeFromSuperview];
-  
-  for (RNSharedElementTransitionItem* item in _items) {
-    if (item.node != nil) [item.node cancelRequests:self];
-  }
 }
 
 - (void)dealloc
@@ -151,6 +161,7 @@
   [self reloadContentRenderers];
   [self updateStyle];
   [self updateNodeVisibility];
+  [self ensureCaptureDeadline];
 }
 
 - (void)setNodePosition:(CGFloat)nodePosition
@@ -165,8 +176,12 @@
 - (void)setTransitionId:(NSInteger)transitionId
 {
   if (_transitionId == transitionId) return;
+  [self cancelCaptureDeadline];
+  [self cancelPendingRequests];
   if (_active) [self restoreEndpoints];
   _transitionId = transitionId;
+  _failedTransitionId = NSNotFound;
+  _captureFailureEmitted = NO;
   _restoredEmitted = NO;
   [self resetReadiness];
   for (RNSharedElementTransitionItem* item in _items) [item restartSession];
@@ -176,18 +191,26 @@
     [self updateStyle];
     [self updateNodeVisibility];
     [self updateLifecycle];
+    [self ensureCaptureDeadline];
   }
 }
 
 - (void)setActive:(BOOL)active
 {
+  // A failed capture is terminal for its immutable session. React may still
+  // commit the old `active=true` prop before it processes the failure event;
+  // do not let that stale commit restart the retry loop and hide content again.
+  if (active && _failedTransitionId == _transitionId) return;
   if (_active == active) return;
   _active = active;
   if (!active) {
+    [self cancelCaptureDeadline];
+    [self cancelPendingRequests];
     [self restoreEndpoints];
     return;
   }
 
+  _captureFailureEmitted = NO;
   _restoredEmitted = NO;
   [self resetReadiness];
   for (RNSharedElementTransitionItem* item in _items) [item restartSession];
@@ -196,6 +219,7 @@
   [self updateStyle];
   [self updateNodeVisibility];
   [self updateLifecycle];
+  [self ensureCaptureDeadline];
 }
 
 - (void) setAnimation:(RNSharedElementAnimation)animation
@@ -256,7 +280,10 @@
 
 - (void)updateLifecycle
 {
-  if (!_active || !_initialLayoutPassCompleted) return;
+  if (!_active || !_initialLayoutPassCompleted) {
+    [self cancelCaptureDeadline];
+    return;
+  }
   RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
   RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
   BOOL startReady = [self isItemReady:startItem];
@@ -274,6 +301,76 @@
     _readyEmitted = YES;
     if (_onLifecycle) _onLifecycle(@"ready", @"");
   }
+  [self ensureCaptureDeadline];
+}
+
+- (void)cancelPendingRequests
+{
+  for (RNSharedElementTransitionItem* item in _items) {
+    [item.node cancelRequests:self];
+  }
+}
+
+- (void)cancelCaptureDeadline
+{
+  _captureDeadlineScheduled = NO;
+  _captureDeadlineGeneration++;
+}
+
+- (void)ensureCaptureDeadline
+{
+  if (!_active || !_initialLayoutPassCompleted || _captureFailureEmitted) {
+    [self cancelCaptureDeadline];
+    return;
+  }
+
+  RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
+  RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
+  BOOL startPending = startItem.node != nil && ![self isItemReady:startItem];
+  BOOL endPending = endItem.node != nil && ![self isItemReady:endItem];
+  if (!startPending && !endPending) {
+    [self cancelCaptureDeadline];
+    return;
+  }
+  if (_captureDeadlineScheduled) return;
+
+  _captureDeadlineScheduled = YES;
+  NSUInteger generation = ++_captureDeadlineGeneration;
+  __weak RNSharedElementTransition* weakSelf = self;
+  dispatch_after(
+    dispatch_time(DISPATCH_TIME_NOW,
+                  (int64_t)(RNSE_CAPTURE_TIMEOUT_SECONDS * NSEC_PER_SEC)),
+    dispatch_get_main_queue(),
+    ^{
+      RNSharedElementTransition* strongSelf = weakSelf;
+      if (strongSelf == nil ||
+          !strongSelf->_captureDeadlineScheduled ||
+          generation != strongSelf->_captureDeadlineGeneration ||
+          !strongSelf->_active) return;
+
+      strongSelf->_captureDeadlineScheduled = NO;
+      RNSharedElementTransitionItem* currentStart =
+        [strongSelf->_items objectAtIndex:ITEM_START];
+      RNSharedElementTransitionItem* currentEnd =
+        [strongSelf->_items objectAtIndex:ITEM_END];
+      BOOL currentStartPending = currentStart.node != nil &&
+        ![strongSelf isItemReady:currentStart];
+      BOOL currentEndPending = currentEnd.node != nil &&
+        ![strongSelf isItemReady:currentEnd];
+      if (!currentStartPending && !currentEndPending) return;
+
+      NSString* reason = currentStartPending && currentEndPending
+        ? @"start-and-end-capture-timeout"
+        : (currentStartPending
+            ? @"start-capture-timeout"
+            : @"end-capture-timeout");
+      strongSelf->_captureFailureEmitted = YES;
+      strongSelf->_failedTransitionId = strongSelf->_transitionId;
+      if (strongSelf->_onLifecycle) {
+        strongSelf->_onLifecycle(@"capture-failed", reason);
+      }
+      strongSelf.active = NO;
+    });
 }
 
 - (void)restoreEndpoints
@@ -289,6 +386,7 @@
 
 - (void) hostDidFinalizeProps
 {
+  if (!_active) return;
   for (RNSharedElementTransitionItem* item in _items) {
     if (_initialLayoutPassCompleted && item.needsLayout) {
       item.needsLayout = NO;
@@ -306,6 +404,7 @@
   }
   [self updateNodeVisibility];
   [self updateLifecycle];
+  [self ensureCaptureDeadline];
 }
 
 #ifndef RCT_NEW_ARCH_ENABLED
@@ -867,20 +966,23 @@
     //NSLog(@"hostBoundsDidChange: %@", NSStringFromCGRect(bounds));
     _reactFrameSet = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
-      for (RNSharedElementTransitionItem* item in self->_items) {
-        if (item.needsLayout) {
-          item.needsLayout = NO;
-          [item.node requestStyle:self];
-        }
-        if (item.needsContent) {
-          item.needsContent = NO;
-          [item.node requestContent:self];
+      if (self->_active) {
+        for (RNSharedElementTransitionItem* item in self->_items) {
+          if (item.needsLayout) {
+            item.needsLayout = NO;
+            [item.node requestStyle:self];
+          }
+          if (item.needsContent) {
+            item.needsContent = NO;
+            [item.node requestContent:self];
+          }
         }
       }
       self->_initialLayoutPassCompleted = YES;
       [self updateStyle];
       [self updateNodeVisibility];
       [self updateLifecycle];
+      [self ensureCaptureDeadline];
     });
   }
 

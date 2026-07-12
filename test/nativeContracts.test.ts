@@ -76,4 +76,61 @@ describe("native component contracts", () => {
     expect(node).toContain("acquireVisibilityLease()");
     expect(node).toContain("releaseVisibilityLease()");
   });
+
+  it("bounds iOS capture retries and makes failure terminal for one session", () => {
+    const transition = readFileSync(
+      "ios/RNSharedElementTransition.m",
+      "utf8"
+    );
+
+    expect(transition).toContain("RNSE_CAPTURE_TIMEOUT_SECONDS 1.25");
+    expect(transition).toContain('onLifecycle(@"capture-failed", reason)');
+    expect(transition).toContain("_failedTransitionId = strongSelf->_transitionId");
+    expect(transition).toContain(
+      "active && _failedTransitionId == _transitionId"
+    );
+    expect(transition).toContain("[self cancelPendingRequests]");
+    expect(transition).toContain("endItem.node != nil && ![self isItemReady:endItem]");
+  });
+
+  it("captures immutable Android session content before entering the frame loop", () => {
+    const content = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementContent.java",
+      "utf8"
+    );
+    const node = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementNode.java",
+      "utf8"
+    );
+    const drawable = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementDrawable.java",
+      "utf8"
+    );
+
+    expect(content).toContain("final Bitmap bitmap");
+    expect(content).toContain("Bitmap.Config.ARGB_8888, false");
+    expect(content).not.toContain("View view;");
+    expect(node).not.toContain("mContentCache");
+    expect(node).not.toContain("mStyleCache");
+    expect(drawable).not.toContain("ReactImageView");
+    expect(drawable).not.toContain("GenericDraweeHierarchy");
+    expect(drawable).not.toContain("mContent.view");
+    expect(drawable).toContain("shouldDrawInterpolatedChrome()");
+  });
+
+  it("uses one reusable Android frame state and bounded endpoint capture deadlines", () => {
+    const transition = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransition.java",
+      "utf8"
+    );
+
+    expect(transition).toContain("new RNSharedElementFrameState()");
+    expect(transition).toContain("RNSharedElementGeometry.evaluateInto(");
+    expect(transition).toContain("mFrameState.clipsContent");
+    expect(transition).toContain("CAPTURE_TIMEOUT_MS = 1_250L");
+    expect(transition).toContain('emitLifecycle("capture-failed", reason)');
+    expect(transition).toContain("mCaptureFailureLatched");
+    expect(transition).not.toContain("RNSharedElementStyle.getInterpolatedLayout(");
+    expect(transition).not.toContain("RNSharedElementStyle.getInterpolatedStyle(");
+  });
 });
