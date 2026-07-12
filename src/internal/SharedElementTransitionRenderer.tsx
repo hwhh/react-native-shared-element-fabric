@@ -1,7 +1,10 @@
 import * as React from "react";
 import { Dimensions, StyleSheet, Text, View } from "react-native";
 
-import type { MeasureEvent } from "../specs/RNSharedElementTransitionNativeComponent";
+import type {
+  LifecycleEvent,
+  MeasureEvent,
+} from "../specs/RNSharedElementTransitionNativeComponent";
 import type {
   SharedElementEndpoint,
   SharedElementOnMeasureEvent,
@@ -10,6 +13,7 @@ import type {
 import type { SharedElementMeasureData } from "./measure";
 import type { SharedElementNodeType } from "../types";
 import { parseMeasureEvent } from "./measure";
+import { parseLifecycleEvent } from "./lifecycle";
 import {
   nativeAlignType,
   nativeAnimationType,
@@ -155,12 +159,15 @@ export function SharedElementTransitionRenderer({
   nativeProgressProps,
   start = emptyEndpoint,
   end = emptyEndpoint,
+  transitionId = 0,
+  active = true,
   animation = "move",
   resize = "auto",
   align = "auto",
   debug = false,
   style,
   onMeasure,
+  onLifecycle,
 }: RendererProps) {
   const [measurements, setMeasurements] =
     React.useState<MeasurementState>({});
@@ -178,6 +185,14 @@ export function SharedElementTransitionRenderer({
       onMeasure?.({ nativeEvent } satisfies SharedElementOnMeasureEvent);
     },
     [debug, onMeasure]
+  );
+
+  const onNativeLifecycle = React.useCallback(
+    (event: Readonly<{ nativeEvent: LifecycleEvent }>) => {
+      const nativeEvent = parseLifecycleEvent(event.nativeEvent);
+      if (nativeEvent) onLifecycle?.({ nativeEvent });
+    },
+    [onLifecycle]
   );
 
   React.useEffect(() => {
@@ -198,10 +213,13 @@ export function SharedElementTransitionRenderer({
           node: prepareNode(end.node),
           ancestor: prepareNode(end.ancestor),
         }}
+        transitionId={transitionId}
+        active={active}
         animation={nativeAnimationType[animation]}
         resize={nativeResizeType[resize]}
         align={nativeAlignType[align]}
         onMeasureNode={debug || onMeasure ? onMeasureNode : undefined}
+        onLifecycle={onLifecycle ? onNativeLifecycle : undefined}
         {...nativeProgressProps}
       />
       {debug

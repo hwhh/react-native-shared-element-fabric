@@ -45,3 +45,25 @@ export type SharedElementContentType =
   | "snapshotView"
   | "snapshotImage"
   | "image";
+
+export type SharedElementTransitionPhase =
+  | "start-ready"
+  | "end-ready"
+  | "ready"
+  | "restored"
+  | "capture-failed"
+  | "invalidated";
+
+export type SharedElementIdentity = Readonly<{
+  nodeHandle: number;
+  surfaceId: number;
+  mountGeneration: number;
+}>;
+
+export type SharedElementTransitionLifecycleData = Readonly<{
+  transitionId: number;
+  phase: SharedElementTransitionPhase;
+  reason: string;
+  startNode: SharedElementIdentity;
+  endNode: SharedElementIdentity;
+}>;

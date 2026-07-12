@@ -5,16 +5,16 @@ import androidx.annotation.Nullable;
 
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.common.MapBuilder;
-import com.facebook.react.uimanager.SimpleViewManager;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.uimanager.ViewManagerDelegate;
+import com.facebook.react.uimanager.ViewGroupManager;
 import com.facebook.react.viewmanagers.RNSharedElementHostManagerDelegate;
 import com.facebook.react.viewmanagers.RNSharedElementHostManagerInterface;
 
 import java.util.Map;
 
 public final class RNSharedElementHostManager
-    extends SimpleViewManager<RNSharedElementHostView>
+    extends ViewGroupManager<RNSharedElementHostView>
     implements RNSharedElementHostManagerInterface<RNSharedElementHostView> {
   static final String REACT_CLASS = "RNSharedElementHost";
 
@@ -27,6 +27,7 @@ public final class RNSharedElementHostManager
   RNSharedElementHostManager(
       ReactApplicationContext reactContext,
       RNSharedElementRegistry registry) {
+    super(reactContext);
     this.registry = registry;
   }
 

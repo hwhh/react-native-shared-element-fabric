@@ -63,6 +63,17 @@
   }
 }
 
+- (void)restartSession
+{
+  self.hidden = NO;
+  _needsLayout = _node != nil;
+  _needsContent = !_isAncestor && (_node != nil);
+  _content = nil;
+  _style = nil;
+  _hasCalledOnMeasure = NO;
+  _visibleLayoutCache = CGRectNull;
+}
+
 - (CGRect) contentLayoutForContent:(RNSharedElementContent*)content
 {
   if (!content || !_style) return CGRectZero;

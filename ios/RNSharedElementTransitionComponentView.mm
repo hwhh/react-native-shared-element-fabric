@@ -40,6 +40,7 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
 
 @interface RNSharedElementTransitionComponentView () <RCTRNSharedElementTransitionViewProtocol>
 - (nullable UIView*)rnse_findViewWithTag:(NSInteger)tag inView:(nullable UIView*)view;
+- (void)rnse_emitLifecyclePhase:(NSString*)phase reason:(NSString*)reason;
 @end
 
 @implementation RNSharedElementTransitionComponentView {
@@ -89,6 +90,9 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
   _transition.onMeasureNode = ^(NSDictionary* body) {
     [weakSelf rnse_emitMeasureNodeEvent:body];
   };
+  _transition.onLifecycle = ^(NSString* phase, NSString* reason) {
+    [weakSelf rnse_emitLifecyclePhase:phase reason:reason];
+  };
 
   // contentView fills the component-view bounds; the engine then re-frames
   // itself to the overlay superview inside -updateStyle.
@@ -130,6 +134,13 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
 {
   const auto& newProps = static_cast<const RNSharedElementTransitionProps&>(*props);
 
+  // A session replacement first restores the old endpoint generation while its
+  // identity is still intact. The new session is then installed inactive and is
+  // activated only after all endpoint props below have been applied.
+  BOOL sessionChanged = _transition.transitionId != (NSInteger)newProps.transitionId;
+  if (sessionChanged && _transition.isActive) _transition.active = NO;
+  _transition.transitionId = (NSInteger)newProps.transitionId;
+
   _transition.nodePosition = (CGFloat)newProps.nodePosition;
   _transition.animation = (RNSharedElementAnimation)newProps.animation;
   _transition.resize = (RNSharedElementResize)newProps.resize;
@@ -155,6 +166,8 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
              surfaceId:(int)newProps.endNode.ancestor.surfaceId
        mountGeneration:(int)newProps.endNode.ancestor.mountGeneration
               isParent:newProps.endNode.ancestor.isParent];
+
+  _transition.active = newProps.active;
 
   [super updateProps:props oldProps:oldProps];
 }
@@ -228,6 +241,8 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
   // from a clean state (the engine caches initial-layout / visible-ancestor
   // state that must not leak into the next transition).
   _transition.onMeasureNode = nil;
+  _transition.onLifecycle = nil;
+  _transition.active = NO;
   _transition.startNode = nil;
   _transition.startAncestor = nil;
   _transition.endNode = nil;
@@ -272,6 +287,26 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
   event.style.borderRadius = [style[@"borderRadius"] doubleValue];
 
   emitter->onMeasureNode(std::move(event));
+}
+
+- (void)rnse_emitLifecyclePhase:(NSString*)phase reason:(NSString*)reason
+{
+  if (!_eventEmitter) return;
+  auto emitter = std::static_pointer_cast<const RNSharedElementTransitionEventEmitter>(_eventEmitter);
+  if (!emitter) return;
+
+  RNSharedElementTransitionEventEmitter::OnLifecycle event;
+  event.transitionId = (int)_transition.transitionId;
+  event.phase = std::string(phase ? phase.UTF8String : "");
+  event.reason = std::string(reason ? reason.UTF8String : "");
+  event.startNode.nodeHandle = MAX(_appliedHandle[RNSESlotStartNode], 0);
+  event.startNode.surfaceId = MAX(_appliedSurfaceId[RNSESlotStartNode], 0);
+  event.startNode.mountGeneration = MAX(_appliedMountGeneration[RNSESlotStartNode], 0);
+  event.endNode.nodeHandle = MAX(_appliedHandle[RNSESlotEndNode], 0);
+  event.endNode.surfaceId = MAX(_appliedSurfaceId[RNSESlotEndNode], 0);
+  event.endNode.mountGeneration = MAX(_appliedMountGeneration[RNSESlotEndNode], 0);
+
+  emitter->onLifecycle(std::move(event));
 }
 
 @end

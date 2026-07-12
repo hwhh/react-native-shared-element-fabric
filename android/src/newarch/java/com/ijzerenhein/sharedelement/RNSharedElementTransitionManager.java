@@ -69,6 +69,9 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
             .put(
                     OnMeasureNodeEvent.EVENT_NAME,
                     MapBuilder.of("registrationName", "onMeasureNode"))
+            .put(
+                    OnSharedElementLifecycleEvent.EVENT_NAME,
+                    MapBuilder.of("registrationName", "onLifecycle"))
             .build();
   }
 
@@ -87,12 +90,22 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
   @Override
   protected void onAfterUpdateTransaction(@NonNull RNSharedElementTransition view) {
     super.onAfterUpdateTransaction(view);
-    view.commitPendingNodes();
+    view.commitPendingProps();
   }
 
   @Override
   public void setNodePosition(final RNSharedElementTransition view, final float nodePosition) {
     view.setNodePosition(nodePosition);
+  }
+
+  @Override
+  public void setTransitionId(final RNSharedElementTransition view, final int transitionId) {
+    view.setPendingTransitionId(transitionId);
+  }
+
+  @Override
+  public void setActive(final RNSharedElementTransition view, final boolean active) {
+    view.setPendingActive(active);
   }
 
   @Override

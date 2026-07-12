@@ -65,6 +65,9 @@ class RNSharedElementTransitionItem {
       if (mHidden) mNode.releaseHideRef();
       mNodeManager.release(mNode);
     }
+    // Visibility belongs to one endpoint assignment/session. Carrying it to a
+    // replacement hides the new endpoint before its capture is ready.
+    mHidden = false;
     mNode = node;
     mNeedsStyle = node != null;
     mStyle = null;
@@ -72,9 +75,16 @@ class RNSharedElementTransitionItem {
     mContent = null;
     mClippedLayoutCache = null;
     mHasCalledOnMeasure = false;
-    if (mNode != null) {
-      if (mHidden) mNode.addHideRef();
-    }
+  }
+
+  void restartSession() {
+    setHidden(false);
+    mNeedsStyle = mNode != null;
+    mStyle = null;
+    mNeedsContent = mNode != null;
+    mContent = null;
+    mClippedLayoutCache = null;
+    mHasCalledOnMeasure = false;
   }
 
   boolean getNeedsStyle() {

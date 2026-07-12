@@ -40,9 +40,20 @@ public class RNSharedElementTransition extends ViewGroup {
 
   private final RNSharedElementNodeManager mNodeManager;
   private RNSharedElementAnimation mAnimation = RNSharedElementAnimation.MOVE;
-  private RNSharedElementResize mResize = RNSharedElementResize.STRETCH;
-  private RNSharedElementAlign mAlign = RNSharedElementAlign.CENTER_CENTER;
+  private RNSharedElementResize mResize = RNSharedElementResize.AUTO;
+  private RNSharedElementAlign mAlign = RNSharedElementAlign.AUTO;
   private float mNodePosition = 0.0f;
+  private int mTransitionId = 0;
+  private boolean mActive = false;
+  private boolean mSessionCommitted = false;
+  private int mPendingTransitionId = 0;
+  private boolean mHasPendingTransitionId = false;
+  private boolean mPendingActive = false;
+  private boolean mHasPendingActive = false;
+  private boolean mStartReadyEmitted = false;
+  private boolean mEndReadyEmitted = false;
+  private boolean mReadyEmitted = false;
+  private boolean mRestoredEmitted = true;
   private boolean mReactLayoutSet = false;
   private boolean mInitialLayoutPassCompleted = false;
   private boolean mInitialNodePositionSet = false;
@@ -56,6 +67,8 @@ public class RNSharedElementTransition extends ViewGroup {
   private final RectF mEndClipInsets = new RectF();
   private final RectF mInterpolatedClipInsets = new RectF();
   private final RectF mParentLayout = new RectF();
+  private final RectF mHostLayout = new RectF();
+  private final Rect mClipBounds = new Rect();
   private boolean mRequiresClipping = false;
   private final RNSharedElementView mStartView;
   private final RNSharedElementView mEndView;
@@ -64,6 +77,7 @@ public class RNSharedElementTransition extends ViewGroup {
   public RNSharedElementTransition(ThemedReactContext context, RNSharedElementNodeManager nodeManager) {
     super(context);
     mNodeManager = nodeManager;
+    setVisibility(INVISIBLE);
     mItems.add(new RNSharedElementTransitionItem(nodeManager, "start"));
     mItems.add(new RNSharedElementTransitionItem(nodeManager, "end"));
 
@@ -75,6 +89,7 @@ public class RNSharedElementTransition extends ViewGroup {
   }
 
   void releaseData() {
+    restoreEndpoints();
     for (int index = 0; index < mPendingNodes.length; index++) {
       if (mHasPendingNode[index] && mPendingNodes[index] != null) {
         mNodeManager.release(mPendingNodes[index]);
@@ -93,6 +108,7 @@ public class RNSharedElementTransition extends ViewGroup {
 
   void setItemNode(Item item, RNSharedElementNode node) {
     mItems.get(item.getValue()).setNode(node);
+    resetReadiness();
     requestStylesAndContent(false);
   }
 
@@ -105,28 +121,84 @@ public class RNSharedElementTransition extends ViewGroup {
     mHasPendingNode[index] = true;
   }
 
-  void commitPendingNodes() {
-    boolean changed = false;
+  void setPendingTransitionId(final int transitionId) {
+    mPendingTransitionId = transitionId;
+    mHasPendingTransitionId = true;
+  }
+
+  void setPendingActive(final boolean active) {
+    mPendingActive = active;
+    mHasPendingActive = true;
+  }
+
+  /**
+   * Fabric does not guarantee the order in which generated prop setters run.
+   * Commit session identity, activity, and both endpoint slots together after
+   * the complete prop transaction so no intermediate session can hide content
+   * or emit lifecycle events.
+   */
+  void commitPendingProps() {
+    int nextTransitionId = mHasPendingTransitionId
+            ? mPendingTransitionId
+            : mTransitionId;
+    boolean nextActive = mHasPendingActive ? mPendingActive : mActive;
+    boolean transitionChanged = mSessionCommitted
+            && nextTransitionId != mTransitionId;
+    boolean activityChanged = mSessionCommitted && nextActive != mActive;
+    boolean sessionChanged = !mSessionCommitted || transitionChanged || activityChanged;
+
+    if (mSessionCommitted && mActive && (transitionChanged || !nextActive)) {
+      // Restore and acknowledge the old session before adopting the new ID.
+      restoreEndpoints();
+    }
+
+    mTransitionId = nextTransitionId;
+    mActive = nextActive;
+    mSessionCommitted = true;
+    mHasPendingTransitionId = false;
+    mHasPendingActive = false;
+
+    boolean nodesChanged = false;
     for (int index = 0; index < mPendingNodes.length; index++) {
       if (!mHasPendingNode[index]) continue;
       RNSharedElementTransitionItem item = mItems.get(index);
       RNSharedElementNode node = mPendingNodes[index];
-      changed |= item.getNode() != node;
+      nodesChanged |= item.getNode() != node;
       item.setNode(node);
       mPendingNodes[index] = null;
       mHasPendingNode[index] = false;
     }
-    if (!changed) return;
-    mInitialVisibleAncestorIndex = -1;
+
+    if (sessionChanged || nodesChanged) {
+      mInitialVisibleAncestorIndex = -1;
+      resetReadiness();
+      if (sessionChanged) {
+        for (RNSharedElementTransitionItem item : mItems) item.restartSession();
+      }
+    }
+
+    if (!mActive) {
+      // Inactive is a stable restored state, including the initial mount.
+      for (RNSharedElementTransitionItem item : mItems) item.setHidden(false);
+      hideRenderer();
+      mRestoredEmitted = true;
+      return;
+    }
+
+    if (sessionChanged) mRestoredEmitted = false;
+    if (!sessionChanged && !nodesChanged) return;
+    showRenderer();
     requestStylesAndContent(false);
     updateLayout();
     updateNodeVisibility();
+    updateLifecycle();
   }
 
   void setAnimation(final RNSharedElementAnimation animation) {
     if (mAnimation != animation) {
       mAnimation = animation;
       updateLayout();
+      updateNodeVisibility();
     }
   }
 
@@ -148,10 +220,11 @@ public class RNSharedElementTransition extends ViewGroup {
     float sanitizedPosition = RNSharedElementNativeValues.sanitizeProgress(
         nodePosition,
         mNodePosition);
-    if (mNodePosition != sanitizedPosition) {
+    boolean firstPosition = !mInitialNodePositionSet;
+    mInitialNodePositionSet = true;
+    if (mNodePosition != sanitizedPosition || firstPosition) {
       //Log.d(LOG_TAG, "setNodePosition " + nodePosition + ", mInitialLayoutPassCompleted: " + mInitialLayoutPassCompleted);
       mNodePosition = sanitizedPosition;
-      mInitialNodePositionSet = true;
       updateLayout();
     }
   }
@@ -174,6 +247,7 @@ public class RNSharedElementTransition extends ViewGroup {
       mInitialLayoutPassCompleted = true;
       updateLayout();
       updateNodeVisibility();
+      updateLifecycle();
     }
   }
 
@@ -186,7 +260,7 @@ public class RNSharedElementTransition extends ViewGroup {
   protected void dispatchDraw(Canvas canvas) {
     //Log.d(LOG_TAG, "dispatchDraw, mRequiresClipping: " + mRequiresClipping + ", width: " + getWidth() + ", height: " + getHeight());
     if (mRequiresClipping) {
-      canvas.clipRect(0, 0, getWidth(), getHeight());
+      canvas.clipRect(mClipBounds);
     }
     super.dispatchDraw(canvas);
 
@@ -207,6 +281,7 @@ public class RNSharedElementTransition extends ViewGroup {
           item.setStyle(style);
           updateLayout();
           updateNodeVisibility();
+          updateLifecycle();
         });
       }
       if (item.getNeedsContent()) {
@@ -217,13 +292,14 @@ public class RNSharedElementTransition extends ViewGroup {
           item.setContent(content);
           updateLayout();
           updateNodeVisibility();
+          updateLifecycle();
         });
       }
     }
   }
 
   private void updateLayout() {
-    if (!mInitialLayoutPassCompleted) return;
+    if (!mInitialLayoutPassCompleted || !mActive) return;
 
     // Local data
     RNSharedElementTransitionItem startItem = mItems.get(Item.START.getValue());
@@ -233,6 +309,11 @@ public class RNSharedElementTransition extends ViewGroup {
     View parent = (View) getParent();
     if (parent == null) return;
     parent.getLocationInWindow(mParentOffset);
+    mHostLayout.set(
+            mParentOffset[0],
+            mParentOffset[1],
+            mParentOffset[0] + getWidth(),
+            mParentOffset[1] + getHeight());
 
     // Get styles
     RNSharedElementStyle startStyle = startItem.getStyle();
@@ -305,6 +386,11 @@ public class RNSharedElementTransition extends ViewGroup {
       parentLayout.right -= interpolatedClipInsets.right;
       parentLayout.bottom -= interpolatedClipInsets.bottom;
       mRequiresClipping = true;
+      mClipBounds.set(
+              (int) Math.floor(parentLayout.left - mHostLayout.left),
+              (int) Math.floor(parentLayout.top - mHostLayout.top),
+              (int) Math.ceil(parentLayout.right - mHostLayout.left),
+              (int) Math.ceil(parentLayout.bottom - mHostLayout.top));
     } else {
       parentLayout.set(startLayout);
       parentLayout.union(endLayout);
@@ -313,17 +399,10 @@ public class RNSharedElementTransition extends ViewGroup {
 
     //Log.d(LOG_TAG, "updateLayout: " + mNodePosition);
 
-    // Update outer viewgroup layout. The outer viewgroup hosts 2 inner views
-    // which draw the content & elevation. The outer viewgroup performs additional
-    // clipping on these views.
-    super.layout(
-            -mParentOffset[0],
-            -mParentOffset[1],
-            (int) Math.ceil(parentLayout.width() - mParentOffset[0]),
-            (int) Math.ceil(parentLayout.height() - mParentOffset[1])
-    );
-    setTranslationX(parentLayout.left);
-    setTranslationY(parentLayout.top);
+    // Fabric owns this host's absolute-fill frame. Resizing or translating that
+    // managed view from a prop setter corrupts Android's RenderNode damage region
+    // and can erase unrelated siblings for a frame. Keep the host fixed and move
+    // only the two native-owned renderer children within its local coordinates.
 
     // Determine opacity
     float startAlpha = 1.0f;
@@ -351,7 +430,7 @@ public class RNSharedElementTransition extends ViewGroup {
     if (mAnimation != RNSharedElementAnimation.FADE_IN) {
       mStartView.updateViewAndDrawable(
               interpolatedLayout,
-              parentLayout,
+              mHostLayout,
               startLayout,
               startFrame,
               startContent,
@@ -370,7 +449,7 @@ public class RNSharedElementTransition extends ViewGroup {
     ) {
       mEndView.updateViewAndDrawable(
               interpolatedLayout,
-              parentLayout,
+              mHostLayout,
               endLayout,
               endFrame,
               endContent,
@@ -403,6 +482,8 @@ public class RNSharedElementTransition extends ViewGroup {
       mEndView.reset();
     }
 
+    invalidate();
+
     // Fire events
     if ((startStyle != null) && (startContent != null) && !startItem.getHasCalledOnMeasure()) {
       startItem.setHasCalledOnMeasure(true);
@@ -415,16 +496,118 @@ public class RNSharedElementTransition extends ViewGroup {
   }
 
   private void updateNodeVisibility() {
+    RNSharedElementTransitionItem startItem = mItems.get(Item.START.getValue());
+    RNSharedElementTransitionItem endItem = mItems.get(Item.END.getValue());
+    boolean startReady = isItemReady(startItem);
+    boolean endReady = isItemReady(endItem);
+    boolean hasEndpoint = startItem.getNode() != null || endItem.getNode() != null;
+    boolean allPresentEndpointsReady = hasEndpoint
+            && (startItem.getNode() == null || startReady)
+            && (endItem.getNode() == null || endReady);
+
     for (RNSharedElementTransitionItem item : mItems) {
-      boolean hidden = mInitialLayoutPassCompleted
-              && (item.getStyle() != null)
-              && (item.getContent() != null);
+      boolean hidden = mActive && allPresentEndpointsReady && isItemReady(item);
       if (hidden && (mAnimation == RNSharedElementAnimation.FADE_IN) && item.getName().equals("start"))
         hidden = false;
       if (hidden && (mAnimation == RNSharedElementAnimation.FADE_OUT) && item.getName().equals("end"))
         hidden = false;
       item.setHidden(hidden);
     }
+  }
+
+  private static boolean isItemReady(RNSharedElementTransitionItem item) {
+    return item.getNode() != null && item.getStyle() != null && item.getContent() != null;
+  }
+
+  private void resetReadiness() {
+    mStartReadyEmitted = false;
+    mEndReadyEmitted = false;
+    mReadyEmitted = false;
+  }
+
+  private void updateLifecycle() {
+    if (!mActive || !mInitialLayoutPassCompleted) return;
+    RNSharedElementTransitionItem startItem = mItems.get(Item.START.getValue());
+    RNSharedElementTransitionItem endItem = mItems.get(Item.END.getValue());
+    boolean startReady = isItemReady(startItem);
+    boolean endReady = isItemReady(endItem);
+
+    if (startReady && !mStartReadyEmitted) {
+      mStartReadyEmitted = true;
+      emitLifecycle("start-ready", "");
+    }
+    if (endReady && !mEndReadyEmitted) {
+      mEndReadyEmitted = true;
+      emitLifecycle("end-ready", "");
+    }
+    if (startReady && endReady && !mReadyEmitted) {
+      mReadyEmitted = true;
+      emitLifecycle("ready", "");
+    }
+  }
+
+  private void restoreEndpoints() {
+    for (RNSharedElementTransitionItem item : mItems) item.setHidden(false);
+    hideRenderer();
+    if (!mRestoredEmitted) {
+      mRestoredEmitted = true;
+      emitLifecycle("restored", "");
+    }
+  }
+
+  private void showRenderer() {
+    // A fixed full-screen hardware layer gives the moving native children an
+    // isolated transparent composition surface. This prevents Android partial
+    // damage buffers from briefly erasing unrelated Fabric siblings under load.
+    if (getLayerType() != View.LAYER_TYPE_HARDWARE) {
+      setLayerType(View.LAYER_TYPE_HARDWARE, null);
+    }
+    setVisibility(VISIBLE);
+  }
+
+  private void hideRenderer() {
+    mStartView.reset();
+    mEndView.reset();
+    setVisibility(INVISIBLE);
+    if (getLayerType() != View.LAYER_TYPE_NONE) {
+      setLayerType(View.LAYER_TYPE_NONE, null);
+    }
+  }
+
+  private static WritableMap identityData(RNSharedElementTransitionItem item) {
+    WritableMap identity = Arguments.createMap();
+    RNSharedElementNode node = item.getNode();
+    if (node == null) {
+      identity.putInt("nodeHandle", 0);
+      identity.putInt("surfaceId", 0);
+      identity.putInt("mountGeneration", 0);
+      return identity;
+    }
+    RNSharedElementNodeKey key = node.getKey();
+    identity.putInt("nodeHandle", key.reactTag);
+    identity.putInt("surfaceId", key.surfaceId);
+    identity.putInt("mountGeneration", key.mountGeneration);
+    return identity;
+  }
+
+  private void emitLifecycle(String phase, String reason) {
+    if (getId() == View.NO_ID) return;
+    ReactContext reactContext = (ReactContext) getContext();
+    EventDispatcher dispatcher = UIManagerHelper.getEventDispatcherForReactTag(
+            reactContext,
+            getId());
+    if (dispatcher == null) return;
+
+    WritableMap eventData = Arguments.createMap();
+    eventData.putInt("transitionId", mTransitionId);
+    eventData.putString("phase", phase);
+    eventData.putString("reason", reason);
+    eventData.putMap("startNode", identityData(mItems.get(Item.START.getValue())));
+    eventData.putMap("endNode", identityData(mItems.get(Item.END.getValue())));
+    dispatcher.dispatchEvent(new OnSharedElementLifecycleEvent(
+            UIManagerHelper.getSurfaceId(this),
+            getId(),
+            eventData));
   }
 
   static private RectF getClipInsets(RectF out, RectF layout, RectF clippedLayout) {

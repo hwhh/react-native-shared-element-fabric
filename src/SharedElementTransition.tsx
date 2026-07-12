@@ -38,6 +38,7 @@ export class SharedElementTransition extends React.PureComponent<SharedElementTr
 export type {
   SharedElementEndpoint,
   SharedElementMeasureData,
+  SharedElementOnLifecycleEvent,
   SharedElementOnMeasureEvent,
   SharedElementProgress,
   SharedElementTransitionProps,

@@ -22,6 +22,7 @@
 @property (nonatomic, strong) RNSharedElementContent* content;
 
 - (instancetype)initWithNodeManager:(RNSharedElementNodeManager*)nodeManager name:(NSString*)name isAncestor:(BOOL)isAncestor;
+- (void)restartSession;
 
 - (CGRect) contentLayoutForContent:(RNSharedElementContent*)content;
 - (CGRect) visibleLayoutForAncestor:(RNSharedElementTransitionItem*) ancestor;

@@ -14,6 +14,8 @@
 @interface RNSharedElementTransition : UIView <RNSharedElementDelegate>
 
 @property (nonatomic, assign) CGFloat nodePosition;
+@property (nonatomic, assign) NSInteger transitionId;
+@property (nonatomic, assign, getter=isActive) BOOL active;
 @property (nonatomic, assign) RNSharedElementAnimation animation;
 @property (nonatomic, assign) RNSharedElementResize resize;
 @property (nonatomic, assign) RNSharedElementAlign align;
@@ -25,6 +27,7 @@
 //  - New arch: the Fabric component view assigns a block that marshals the
 //    NSDictionary into the generated EventEmitter struct.
 @property (nonatomic, copy) void (^onMeasureNode)(NSDictionary *body);
+@property (nonatomic, copy) void (^onLifecycle)(NSString *phase, NSString *reason);
 @property (nonatomic, strong) RNSharedElementNode* endNode;
 @property (nonatomic, strong) RNSharedElementNode* endAncestor;
 

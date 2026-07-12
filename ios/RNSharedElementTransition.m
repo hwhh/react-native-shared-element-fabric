@@ -39,6 +39,10 @@
   BOOL _reactFrameSet;
   BOOL _initialLayoutPassCompleted;
   int _initialVisibleAncestorIndex;
+  BOOL _startReadyEmitted;
+  BOOL _endReadyEmitted;
+  BOOL _readyEmitted;
+  BOOL _restoredEmitted;
 }
 
 - (instancetype)initWithNodeManager:(RNSharedElementNodeManager*)nodeManager
@@ -51,9 +55,11 @@
       [[RNSharedElementTransitionItem alloc]initWithNodeManager:nodeManager name:@"endNode" isAncestor:NO]
     ];
     _nodePosition = 0.0f;
+    _transitionId = 0;
+    _active = YES;
     _animation = RNSharedElementAnimationMove;
-    _resize = RNSharedElementResizeStretch;
-    _align = RNSharedElementAlignCenterCenter;
+    _resize = RNSharedElementResizeAuto;
+    _align = RNSharedElementAlignAuto;
     _reactFrameSet = NO;
     _initialLayoutPassCompleted = NO;
     _initialVisibleAncestorIndex = -1;
@@ -141,6 +147,7 @@
   if (previousNode == node) return;
 
   _initialVisibleAncestorIndex = -1;
+  [self resetReadiness];
   [self reloadContentRenderers];
   [self updateStyle];
   [self updateNodeVisibility];
@@ -155,12 +162,49 @@
   }
 }
 
+- (void)setTransitionId:(NSInteger)transitionId
+{
+  if (_transitionId == transitionId) return;
+  if (_active) [self restoreEndpoints];
+  _transitionId = transitionId;
+  _restoredEmitted = NO;
+  [self resetReadiness];
+  for (RNSharedElementTransitionItem* item in _items) [item restartSession];
+  if (_active) {
+    _outerStyleView.hidden = NO;
+    [self hostDidFinalizeProps];
+    [self updateStyle];
+    [self updateNodeVisibility];
+    [self updateLifecycle];
+  }
+}
+
+- (void)setActive:(BOOL)active
+{
+  if (_active == active) return;
+  _active = active;
+  if (!active) {
+    [self restoreEndpoints];
+    return;
+  }
+
+  _restoredEmitted = NO;
+  [self resetReadiness];
+  for (RNSharedElementTransitionItem* item in _items) [item restartSession];
+  _outerStyleView.hidden = NO;
+  [self hostDidFinalizeProps];
+  [self updateStyle];
+  [self updateNodeVisibility];
+  [self updateLifecycle];
+}
+
 - (void) setAnimation:(RNSharedElementAnimation)animation
 {
   if (_animation != animation) {
     _animation = animation;
     [self reloadContentRenderers];
     [self updateStyle];
+    [self updateNodeVisibility];
   }
 }
 
@@ -182,11 +226,64 @@
 
 - (void)updateNodeVisibility
 {
+  RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
+  RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
+  BOOL startReady = [self isItemReady:startItem];
+  BOOL endReady = [self isItemReady:endItem];
+  BOOL hasEndpoint = startItem.node != nil || endItem.node != nil;
+  BOOL allPresentEndpointsReady = hasEndpoint &&
+    (startItem.node == nil || startReady) &&
+    (endItem.node == nil || endReady);
   for (RNSharedElementTransitionItem* item in _items) {
-    BOOL hidden = _initialLayoutPassCompleted && item.style != nil && item.content != nil;
+    BOOL hidden = _active && allPresentEndpointsReady && [self isItemReady:item];
     if (hidden && (_animation == RNSharedElementAnimationFadeIn) && [item.name isEqualToString:@"startNode"]) hidden = NO;
     if (hidden && (_animation == RNSharedElementAnimationFadeOut) && [item.name isEqualToString:@"endNode"]) hidden = NO;
     item.hidden = hidden;
+  }
+}
+
+- (BOOL)isItemReady:(RNSharedElementTransitionItem*)item
+{
+  return item.node != nil && item.style != nil && item.content != nil;
+}
+
+- (void)resetReadiness
+{
+  _startReadyEmitted = NO;
+  _endReadyEmitted = NO;
+  _readyEmitted = NO;
+}
+
+- (void)updateLifecycle
+{
+  if (!_active || !_initialLayoutPassCompleted) return;
+  RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
+  RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
+  BOOL startReady = [self isItemReady:startItem];
+  BOOL endReady = [self isItemReady:endItem];
+
+  if (startReady && !_startReadyEmitted) {
+    _startReadyEmitted = YES;
+    if (_onLifecycle) _onLifecycle(@"start-ready", @"");
+  }
+  if (endReady && !_endReadyEmitted) {
+    _endReadyEmitted = YES;
+    if (_onLifecycle) _onLifecycle(@"end-ready", @"");
+  }
+  if (startReady && endReady && !_readyEmitted) {
+    _readyEmitted = YES;
+    if (_onLifecycle) _onLifecycle(@"ready", @"");
+  }
+}
+
+- (void)restoreEndpoints
+{
+  for (RNSharedElementTransitionItem* item in _items) item.hidden = NO;
+  [self reloadContentRenderers];
+  _outerStyleView.hidden = YES;
+  if (!_restoredEmitted) {
+    _restoredEmitted = YES;
+    if (_onLifecycle) _onLifecycle(@"restored", @"");
   }
 }
 
@@ -208,6 +305,7 @@
     }
   }
   [self updateNodeVisibility];
+  [self updateLifecycle];
 }
 
 #ifndef RCT_NEW_ARCH_ENABLED
@@ -283,6 +381,7 @@
   [self reloadContentRenderers];
   [self updateStyle];
   [self updateNodeVisibility];
+  [self updateLifecycle];
 }
 
 - (void) didLoadStyle:(RNSharedElementStyle *)style node:(RNSharedElementNode*)node
@@ -299,6 +398,7 @@
 
   [self updateStyle];
   [self updateNodeVisibility];
+  [self updateLifecycle];
 }
 
 - (CGRect)normalizeLayout:(CGRect)layout
@@ -471,7 +571,7 @@
 
 - (void) updateStyle
 {
-  if (!_initialLayoutPassCompleted) return;
+  if (!_initialLayoutPassCompleted || !_active) return;
   
   // Local data
   RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
@@ -773,6 +873,7 @@
       self->_initialLayoutPassCompleted = YES;
       [self updateStyle];
       [self updateNodeVisibility];
+      [self updateLifecycle];
     });
   }
 
@@ -780,6 +881,7 @@
   // override that and apply our own measured frame and styles
   [self updateStyle];
   [self updateNodeVisibility];
+  [self updateLifecycle];
 }
 
 #ifndef RCT_NEW_ARCH_ENABLED

@@ -73,10 +73,28 @@ export type MeasureEvent = Readonly<{
   }>;
 }>;
 
+export type LifecycleEvent = Readonly<{
+  transitionId: Int32;
+  phase: string;
+  reason: string;
+  startNode: Readonly<{
+    nodeHandle: Int32;
+    surfaceId: Int32;
+    mountGeneration: Int32;
+  }>;
+  endNode: Readonly<{
+    nodeHandle: Int32;
+    surfaceId: Int32;
+    mountGeneration: Int32;
+  }>;
+}>;
+
 export interface NativeProps extends ViewProps {
   // Animated-driven per frame (0..1). Optional primitive props MUST carry a
   // codegen default via WithDefault; all four default to 0 per the contract.
   nodePosition?: WithDefault<Float, 0>;
+  transitionId?: WithDefault<Int32, 0>;
+  active?: WithDefault<boolean, true>;
   animation?: WithDefault<Int32, 0>;
   resize?: WithDefault<Int32, 0>;
   align?: WithDefault<Int32, 0>;
@@ -85,6 +103,7 @@ export interface NativeProps extends ViewProps {
   startNode: NodeSet;
   endNode: NodeSet;
   onMeasureNode?: DirectEventHandler<MeasureEvent>;
+  onLifecycle?: DirectEventHandler<LifecycleEvent>;
 }
 
 export default codegenNativeComponent<NativeProps>(
