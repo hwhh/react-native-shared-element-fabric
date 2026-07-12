@@ -62,7 +62,9 @@ static CGFloat RNSharedElementDefaultIfNegativeTo(CGFloat defaultValue, CGFloat 
   return NO;
 }
 
-- (void)updateClipMaskForLayer:(CALayer *)layer bounds:(CGRect)bounds
+- (void)updateClipMaskForLayer:(CALayer *)layer
+                        bounds:(CGRect)bounds
+                    shapeLayer:(CAShapeLayer *)shapeLayer
 {
   RCTCornerRadii radii = [self radiiForBounds:bounds];
   
@@ -71,6 +73,7 @@ static CGFloat RNSharedElementDefaultIfNegativeTo(CGFloat defaultValue, CGFloat 
   
   if (RCTCornerRadiiAreEqualAndSymmetrical(radii)) {
     cornerRadius = radii.topLeftHorizontal;
+    if (shapeLayer.path != nil) shapeLayer.path = nil;
   } else {
     // Asymmetric per-corner radii require a CAShapeLayer mask. But a mask has
     // alpha 0 everywhere outside its path, which clips away any drop shadow the
@@ -83,8 +86,8 @@ static CGFloat RNSharedElementDefaultIfNegativeTo(CGFloat defaultValue, CGFloat 
     BOOL hasShadow = layer.shadowOpacity * CGColorGetAlpha(layer.shadowColor) > 0;
     if (hasShadow) {
       cornerRadius = radii.topLeftHorizontal;
+      if (shapeLayer.path != nil) shapeLayer.path = nil;
     } else {
-      CAShapeLayer *shapeLayer = [CAShapeLayer layer];
       RCTCornerInsets cornerInsets = RCTGetCornerInsets(radii, UIEdgeInsetsZero);
       CGPathRef path = RCTPathCreateWithRoundedRect(bounds, cornerInsets, NULL, NO);
       shapeLayer.path = path;
@@ -93,8 +96,8 @@ static CGFloat RNSharedElementDefaultIfNegativeTo(CGFloat defaultValue, CGFloat 
     }
   }
   
-  layer.cornerRadius = cornerRadius;
-  layer.mask = mask;
+  if (layer.cornerRadius != cornerRadius) layer.cornerRadius = cornerRadius;
+  if (layer.mask != mask) layer.mask = mask;
 }
 
 - (void)updateShadowPathForLayer:(CALayer *)layer bounds:(CGRect)bounds

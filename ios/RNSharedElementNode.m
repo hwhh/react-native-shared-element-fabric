@@ -7,6 +7,7 @@
 #import <React/RCTView.h>
 #import "RNSharedElementNode.h"
 #import "RNSharedElementContent.h"
+#import "RNSharedElementSnapshotGeometry.h"
 #import <QuartzCore/QuartzCore.h>
 
 @interface RNSharedElementNodeResolvedSource : NSObject
@@ -53,6 +54,43 @@
 @synthesize nodeKey = _nodeKey;
 
 NSArray* _imageResolvers;
+
+static BOOL RNSharedElementCanCaptureChildLayers(UIView* view)
+{
+  // A parent-owned contents image is not separable from its child hierarchy.
+  // Preserve those pixels with the full-layer fallback instead of silently
+  // dropping custom drawing while trying to isolate container chrome.
+  if (view.subviews.count == 0 || view.layer.contents != nil ||
+      !CATransform3DIsIdentity(view.layer.sublayerTransform)) {
+    return NO;
+  }
+  for (UIView* subview in view.subviews) {
+    CALayer* childLayer = subview.layer;
+    if (childLayer.superlayer != view.layer || !CATransform3DIsAffine(childLayer.transform)) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
+{
+  for (UIView* subview in view.subviews) {
+    CALayer* childLayer = subview.layer;
+    if (childLayer.hidden || childLayer.opacity == 0.0f) continue;
+
+    CGAffineTransform transform = RNSharedElementLayerToParentTransform(
+      childLayer.bounds,
+      childLayer.position,
+      childLayer.anchorPoint,
+      CATransform3DGetAffineTransform(childLayer.transform)
+    );
+    CGContextSaveGState(context);
+    CGContextConcatCTM(context, transform);
+    [childLayer renderInContext:context];
+    CGContextRestoreGState(context);
+  }
+}
 
 + (void) setImageResolvers:(NSArray*) imageResolvers
 {
@@ -331,28 +369,34 @@ NSArray* _imageResolvers;
     // A bitmap participates in the existing image pipeline, so resize modes can
     // scale it while move-mode preserves the semantic start content.
     //
-    // Capture a complete immutable raster without modifying the live source.
-    // Composite Fabric content can be distributed across private sublayers;
-    // rendering the model layer is the only synchronous path that preserves the
-    // complete subtree without a render-server round trip. The capture declares
-    // that it includes container chrome so the renderer does not double-paint it.
+    // Capture an immutable raster without modifying the live source. For a
+    // composite container, render its child layers in parent coordinates and
+    // leave the container's background/border/radius to the native interpolated
+    // style layer. Leaf content has no separable child hierarchy, so its full
+    // model layer remains the fidelity-preserving fallback and declares that
+    // its chrome is already baked into the bitmap.
     CALayer* layer = view.layer;
+    BOOL capturesChildLayers = RNSharedElementCanCaptureChildLayers(view);
     UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
     format.opaque = NO;
     UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
     UIImage* image = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull rendererContext) {
-      // renderInContext: draws the CALayer model tree synchronously (text
-      // glyphs, image layers, nested views) with no render-server round-trip.
-      // drawViewHierarchyInRect:NO returns blank images for Fabric component
-      // views (and :YES causes on-screen artifacts — original upstream note).
-      [layer renderInContext:rendererContext.CGContext];
+      if (capturesChildLayers) {
+        RNSharedElementRenderChildLayers(view, rendererContext.CGContext);
+      } else {
+        // renderInContext: draws the CALayer model tree synchronously (text
+        // glyphs and private layers included) with no render-server round-trip.
+        // drawViewHierarchyInRect:NO returns blank images for Fabric component
+        // views (and :YES causes on-screen artifacts — original upstream note).
+        [layer renderInContext:rendererContext.CGContext];
+      }
     }];
 
     content = [[RNSharedElementContent alloc]
       initWithData:image
       type:RNSharedElementContentTypeSnapshotImage
       insets:UIEdgeInsetsZero
-      includesChrome:YES];
+      includesChrome:!capturesChildLayers];
   }
   
   // If the content could not be obtained, then try again later

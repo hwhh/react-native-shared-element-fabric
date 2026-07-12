@@ -27,7 +27,9 @@ typedef NS_ENUM(NSInteger, RNSharedElementCorner) {
 - (CGFloat)radiusForCorner:(RNSharedElementCorner)corner;
 - (BOOL)setRadius:(CGFloat)radius corner:(RNSharedElementCorner)corner;
 
-- (void)updateClipMaskForLayer:(CALayer *)layer bounds:(CGRect)bounds;
+- (void)updateClipMaskForLayer:(CALayer *)layer
+                        bounds:(CGRect)bounds
+                    shapeLayer:(CAShapeLayer *)shapeLayer;
 - (void)updateShadowPathForLayer:(CALayer *)layer bounds:(CGRect)bounds;
 - (RCTCornerRadii)radiiForBounds:(CGRect)bounds;
 

@@ -110,10 +110,20 @@
 
 + (UIColor*) getInterpolatedColor:(UIColor*)color1 color2:(UIColor*)color2 position:(CGFloat)position
 {
+  if (position <= 0.0f) return color1;
+  if (position >= 1.0f) return color2;
+  if (color1 == color2 || [color1 isEqual:color2] ||
+      CGColorEqualToColor(color1.CGColor, color2.CGColor)) {
+    return color1;
+  }
+
   CGFloat red1, green1, blue1, alpha1;
   CGFloat red2, green2, blue2, alpha2;
   [color1 getRed:&red1 green:&green1 blue:&blue1 alpha:&alpha1];
   [color2 getRed:&red2 green:&green2 blue:&blue2 alpha:&alpha2];
+  if (red1 == red2 && green1 == green2 && blue1 == blue2 && alpha1 == alpha2) {
+    return color1;
+  }
   CGFloat alpha = alpha1 + ((alpha2 - alpha1) * position);
   CGFloat red = red1 + ((red2 - red1) * position);
   CGFloat green = green1 + ((green2 - green1) * position);
@@ -130,9 +140,11 @@
   return [UIColor colorWithRed:red green:green blue:blue alpha:alpha];
 }
 
-+ (RNSharedElementStyle*) getInterpolatedStyle:(RNSharedElementStyle*)style1 style2:(RNSharedElementStyle*)style2 position:(CGFloat) position
++ (RNSharedElementStyle*)getInterpolatedStyleInto:(RNSharedElementStyle*)style
+                                            style1:(RNSharedElementStyle*)style1
+                                            style2:(RNSharedElementStyle*)style2
+                                          position:(CGFloat)position
 {
-  RNSharedElementStyle* style = [[RNSharedElementStyle alloc]init];
   style.opacity = style1.opacity + ((style2.opacity - style1.opacity) * position);
   
   CGRect radiiRect = CGRectMake(0, 0, 1000000, 1000000);
@@ -154,6 +166,16 @@
                                   );
   style.shadowColor = [RNSharedElementStyle getInterpolatedColor:style1.shadowColor color2:style2.shadowColor position:position];
   return style;
+}
+
++ (RNSharedElementStyle*)getInterpolatedStyle:(RNSharedElementStyle*)style1
+                                        style2:(RNSharedElementStyle*)style2
+                                      position:(CGFloat)position
+{
+  return [RNSharedElementStyle getInterpolatedStyleInto:[[RNSharedElementStyle alloc] init]
+                                                   style1:style1
+                                                   style2:style2
+                                                 position:position];
 }
 
 + (RNSharedElementCornerRadii *)cornerRadiiFromRCTView:(RCTView *)rctView

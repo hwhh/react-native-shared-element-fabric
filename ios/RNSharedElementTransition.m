@@ -39,7 +39,10 @@
   UIView* _innerClipView;
   UIImageView* _primaryImageView;
   UIImageView* _secondaryImageView;
+  RNSharedElementStyle* _interpolatedStyle;
   CALayer* _clipMaskLayer;
+  CAShapeLayer* _outerCornerMaskLayer;
+  CAShapeLayer* _innerCornerMaskLayer;
   BOOL _reactFrameSet;
   BOOL _initialLayoutPassCompleted;
   int _initialVisibleAncestorIndex;
@@ -90,13 +93,29 @@
     
     _primaryImageView = [self createImageView];
     _secondaryImageView = [self createImageView];
+    _interpolatedStyle = [[RNSharedElementStyle alloc] init];
 
     // Single reusable clip mask, created once. Assigned to self.layer.mask only
     // when parent/scrollview clipping is actually needed; only its .frame is
     // mutated per-frame (see -updateStyle). Avoids a per-frame CALayer alloc and,
     // more importantly, the offscreen compositing pass a non-nil mask forces.
+    NSDictionary<NSString*, id>* disabledLayerActions = @{
+      @"bounds": [NSNull null],
+      @"path": [NSNull null],
+      @"position": [NSNull null]
+    };
     _clipMaskLayer = [[CALayer alloc] init];
     _clipMaskLayer.backgroundColor = [UIColor whiteColor].CGColor;
+    _clipMaskLayer.actions = disabledLayerActions;
+
+    // Asymmetric corner masks are renderer resources, not style values. Keep
+    // one shape layer per target layer and mutate only its path during
+    // progress updates. Disabling the path action prevents Core Animation from
+    // creating an implicit animation object for each frame.
+    _outerCornerMaskLayer = [[CAShapeLayer alloc] init];
+    _outerCornerMaskLayer.actions = disabledLayerActions;
+    _innerCornerMaskLayer = [[CAShapeLayer alloc] init];
+    _innerCornerMaskLayer.actions = disabledLayerActions;
   }
   
   return self;
@@ -624,6 +643,7 @@
 - (void)applyStyle:(RNSharedElementStyle*)style
               view:(UIView*)view
    suppressChrome:(BOOL)suppressChrome
+   cornerMaskLayer:(CAShapeLayer*)cornerMaskLayer
 {
   CALayer *layer = view.layer;
   
@@ -636,7 +656,9 @@
   layer.shadowOffset = style.shadowOffset;
   layer.shadowColor = style.shadowColor.CGColor;
   [style.cornerRadii updateShadowPathForLayer:layer bounds:view.bounds];
-  [style.cornerRadii updateClipMaskForLayer:layer bounds:view.bounds];
+  [style.cornerRadii updateClipMaskForLayer:layer
+                                     bounds:view.bounds
+                                 shapeLayer:cornerMaskLayer];
 }
 
 - (void) fireMeasureEvent:(RNSharedElementTransitionItem*) item layout:(CGRect)layout visibleLayout:(CGRect)visibleLayout contentLayout:(CGRect)contentLayout
@@ -718,7 +740,10 @@
   UIEdgeInsets interpolatedClipInsets;
   if (!startStyle && !endStyle) return;
   if (startStyle && endStyle) {
-    interpolatedStyle = [RNSharedElementStyle getInterpolatedStyle:startStyle style2:endStyle position:_nodePosition];
+    interpolatedStyle = [RNSharedElementStyle getInterpolatedStyleInto:_interpolatedStyle
+                                                                 style1:startStyle
+                                                                 style2:endStyle
+                                                               position:_nodePosition];
     interpolatedLayout = [self getInterpolatedLayout:startLayout layout2:endLayout position:_nodePosition];
     interpolatedClipInsets = [self getInterpolatedClipInsets:interpolatedLayout startClipInsets:startClipInsets startVisibleLayout:startVisibleLayout endClipInsets:endClipInsets endVisibleLayout:endVisibleLayout];
     interpolatedContentLayout = [self getInterpolatedLayout:startContentLayout layout2:endContentLayout position:_nodePosition];
@@ -753,18 +778,16 @@
   // clip components are 0, so the mask would cover everything and clip nothing
   // while still forcing a full-screen offscreen compositing pass every frame.
   // Skip it entirely in that case; otherwise reuse the single ivar mask and
-  // update only its frame inside a no-implicit-animation transaction.
+  // update only its frame. Its actions dictionary suppresses implicit bounds
+  // and position animations without allocating a transaction on every tick.
   if (clipLeft != 0.0f || clipTop != 0.0f || clipBottom != 0.0f || clipRight != 0.0f) {
     CGRect clipFrame = CGRectMake(
                                   clipLeft,
                                   clipTop,
                                   parentBounds.size.width - clipLeft - clipRight,
                                   parentBounds.size.height - clipTop - clipBottom);
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _clipMaskLayer.frame = clipFrame;
+    if (!CGRectEqualToRect(_clipMaskLayer.frame, clipFrame)) _clipMaskLayer.frame = clipFrame;
     if (self.layer.mask != _clipMaskLayer) self.layer.mask = _clipMaskLayer;
-    [CATransaction commit];
   } else if (self.layer.mask != nil) {
     self.layer.mask = nil;
   }
@@ -778,7 +801,8 @@
     : (startItem.content.includesChrome || endItem.content.includesChrome);
   [self applyStyle:interpolatedStyle
               view:_outerStyleView
-   suppressChrome:contentIncludesChrome];
+   suppressChrome:contentIncludesChrome
+   cornerMaskLayer:_outerCornerMaskLayer];
   
   // Update inner clip view. This view holds the image/content views
   // inside and clips their content.
@@ -786,7 +810,9 @@
   innerClipFrame.origin.x = 0;
   innerClipFrame.origin.y = 0;
   _innerClipView.frame = innerClipFrame;
-  [interpolatedStyle.cornerRadii updateClipMaskForLayer:_innerClipView.layer bounds:_innerClipView.bounds];
+  [interpolatedStyle.cornerRadii updateClipMaskForLayer:_innerClipView.layer
+                                                 bounds:_innerClipView.bounds
+                                             shapeLayer:_innerCornerMaskLayer];
   _innerClipView.layer.masksToBounds = _resize != RNSharedElementResizeNone;
   
   // Update content

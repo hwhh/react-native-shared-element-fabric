@@ -34,6 +34,7 @@
 		134814201AA4EA6300B7C361 /* libRNSharedElement.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libRNSharedElement.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		A11D00012F00000000000002 /* RNSharedElementNodeKey.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementNodeKey.h; sourceTree = "<group>"; };
 		A11D00012F00000000000003 /* RNSharedElementNodeKey.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = RNSharedElementNodeKey.m; sourceTree = "<group>"; };
+		A11D00012F00000000000004 /* RNSharedElementSnapshotGeometry.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementSnapshotGeometry.h; sourceTree = "<group>"; };
 		212F5AFD24335FD400C3F52E /* RNSharedElementCornerRadii.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = RNSharedElementCornerRadii.m; sourceTree = "<group>"; };
 		212F5AFE24335FD400C3F52E /* RNSharedElementCornerRadii.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementCornerRadii.h; sourceTree = "<group>"; };
 		214D6B5422B01BD900227ED9 /* RNSharedElementNode.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementNode.h; sourceTree = "<group>"; };
@@ -86,6 +87,7 @@
 				214D6B5622B01BD900227ED9 /* RNSharedElementNode.m */,
 				A11D00012F00000000000002 /* RNSharedElementNodeKey.h */,
 				A11D00012F00000000000003 /* RNSharedElementNodeKey.m */,
+				A11D00012F00000000000004 /* RNSharedElementSnapshotGeometry.h */,
 				214D6B5722B01BD900227ED9 /* RNSharedElementNodeManager.h */,
 				214D6B5522B01BD900227ED9 /* RNSharedElementNodeManager.m */,
 				214D6B5922B01BD900227ED9 /* RNSharedElementTypes.h */,
