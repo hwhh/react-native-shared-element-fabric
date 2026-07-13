@@ -24,8 +24,9 @@ import type {
  *  - startNode/endNode      nested objects; node AND ancestor ALWAYS present.
  *                           Absence is encoded with the sentinel nodeHandle:0
  *                           (real React tags are always > 0).
- *  - nodeStyle              JSON-encoded string (Android parses it, iOS ignores
- *                           it) — codegen cannot type the freeform style bag.
+ *  - nodeStyle              JSON-encoded declarative style fallback. Both
+ *                           platforms combine it with the mounted native view;
+ *                           codegen cannot type the freeform style bag.
  *  - onMeasureNode          DIRECT event (topMeasureNode); node/contentType are
  *                           plain strings (codegen event payloads don't support
  *                           string-literal unions), cast back in JS. style holds
@@ -107,5 +108,5 @@ export interface NativeProps extends ViewProps {
 }
 
 export default codegenNativeComponent<NativeProps>(
-  "RNSharedElementTransition"
+  "RNSharedElementTransition",
 ) as HostComponent<NativeProps>;

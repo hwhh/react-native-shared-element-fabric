@@ -8,8 +8,11 @@ import com.facebook.react.views.view.ReactViewGroup;
 
 final class RNSharedElementHostView extends ReactViewGroup {
   private final RNSharedElementRegistry registry;
+  private final Runnable emitRegistrationEvent = this::emitRegistrationIfPossible;
   private int surfaceId;
+  private int reactTag;
   private int generation;
+  private int emittedGeneration;
   private int visibilityLeaseCount;
   private float requestedAlpha = 1.0f;
 
@@ -23,24 +26,29 @@ final class RNSharedElementHostView extends ReactViewGroup {
   @Override
   protected void onAttachedToWindow() {
     super.onAttachedToWindow();
-    registerAndEmit();
+    registerAndScheduleEmit();
   }
 
   @Override
   protected void onDetachedFromWindow() {
-    unregister();
+    clearPublishedRegistration();
     super.onDetachedFromWindow();
   }
 
   void dispose() {
     clearVisibilityLeases();
-    unregister();
+    releaseRegistration();
   }
 
   @Override
   public void setAlpha(float alpha) {
     requestedAlpha = alpha;
     super.setAlpha(visibilityLeaseCount > 0 ? 0.0f : alpha);
+  }
+
+  /** Declarative alpha, independent of a transition-owned visibility lease. */
+  float getRequestedAlpha() {
+    return requestedAlpha;
   }
 
   void acquireVisibilityLease() {
@@ -62,22 +70,71 @@ final class RNSharedElementHostView extends ReactViewGroup {
     super.setAlpha(requestedAlpha);
   }
 
-  private void registerAndEmit() {
-    if (generation != 0 || getId() <= 0) return;
-    surfaceId = UIManagerHelper.getSurfaceId(this);
-    generation = registry.register(surfaceId, getId(), this);
+  private void registerAndScheduleEmit() {
+    int nextReactTag = getId();
+    if (nextReactTag <= 0) return;
+    int nextSurfaceId = UIManagerHelper.getSurfaceId(this);
 
+    // Window attachment is availability, not identity. Native-stack may
+    // temporarily detach and re-attach the same Fabric view while a transition
+    // still owns its exact node identity. Only a recycled view, or a real
+    // surface/tag change, receives a new mount generation.
+    if (generation != 0
+        && (surfaceId != nextSurfaceId || reactTag != nextReactTag)) {
+      clearVisibilityLeases();
+      releaseRegistration();
+    }
+    if (generation == 0) {
+      surfaceId = nextSurfaceId;
+      reactTag = nextReactTag;
+      generation = registry.register(surfaceId, reactTag, this);
+    }
+
+    // onAttachedToWindow can run in the middle of a Fabric mount batch, before
+    // an UPDATE_EVENT_EMITTER instruction replaces the previous ShadowNode's
+    // disabled emitter. Wait until that batch has completed so a re-attached
+    // native-stack screen re-publishes its lifetime-stable identity to the
+    // current React component.
+    removeCallbacks(emitRegistrationEvent);
+    post(emitRegistrationEvent);
+  }
+
+  private void emitRegistrationIfPossible() {
+    if (generation == 0
+        || emittedGeneration == generation
+        || !isAttachedToWindow()) return;
     ReactContext context = (ReactContext) getContext();
-    EventDispatcher dispatcher = UIManagerHelper.getEventDispatcherForReactTag(context, getId());
+    EventDispatcher dispatcher = UIManagerHelper.getEventDispatcherForReactTag(context, reactTag);
     if (dispatcher != null) {
-      dispatcher.dispatchEvent(new OnSharedElementNodeEvent(surfaceId, getId(), generation));
+      dispatcher.dispatchEvent(new OnSharedElementNodeEvent(surfaceId, reactTag, generation));
+      emittedGeneration = generation;
     }
   }
 
-  private void unregister() {
+  private void clearPublishedRegistration() {
+    removeCallbacks(emitRegistrationEvent);
     if (generation == 0) return;
-    registry.unregister(surfaceId, getId(), generation, this);
+    ReactContext context = (ReactContext) getContext();
+    EventDispatcher dispatcher = UIManagerHelper.getEventDispatcherForReactTag(context, reactTag);
+    if (dispatcher != null && emittedGeneration == generation) {
+      // Keep the event target as the mounted Fabric tag while clearing the identity payload.
+      // JS can then mark this exact host identity temporarily unavailable.
+      dispatcher.dispatchEvent(new OnSharedElementNodeEvent(
+              surfaceId,
+              reactTag,
+              0,
+              0,
+              0));
+    }
+    emittedGeneration = 0;
+  }
+
+  private void releaseRegistration() {
+    clearPublishedRegistration();
+    if (generation == 0) return;
+    registry.unregister(surfaceId, reactTag, generation, this);
     surfaceId = 0;
+    reactTag = 0;
     generation = 0;
   }
 }

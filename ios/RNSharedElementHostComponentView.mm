@@ -14,6 +14,10 @@
 using namespace facebook::react;
 
 @interface RNSharedElementHostComponentView () <RCTRNSharedElementHostViewProtocol>
+- (void)rnse_acquireVisibilityLease;
+- (void)rnse_releaseVisibilityLease;
+- (void)rnse_clearVisibilityLeases;
+- (void)rnse_emitUnavailableIfPossible;
 @end
 
 @implementation RNSharedElementHostComponentView {
@@ -22,6 +26,8 @@ using namespace facebook::react;
   int32_t _registeredTag;
   int32_t _mountGeneration;
   BOOL _didEmitRegistration;
+  NSUInteger _visibilityLeaseCount;
+  BOOL _requestedHidden;
 }
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
@@ -34,6 +40,7 @@ using namespace facebook::react;
   if ((self = [super initWithFrame:frame])) {
     static const auto defaultProps = std::make_shared<const RNSharedElementHostProps>();
     _props = defaultProps;
+    _requestedHidden = self.hidden;
   }
   return self;
 }
@@ -41,16 +48,25 @@ using namespace facebook::react;
 - (void)didMoveToWindow
 {
   [super didMoveToWindow];
-  [self rnse_unregister];
+  if (self.window == nil) {
+    // A Fabric mount transaction may temporarily detach and reinsert the same
+    // component view. Attachment controls availability; it is not a new mount
+    // identity. Keep both its generation and any active visibility lease until
+    // recycle/invalidation; the transition item still owns that lease.
+    [self rnse_emitUnavailableIfPossible];
+    return;
+  }
   [self rnse_registerIfPossible];
+  [self rnse_emitRegistrationIfPossible];
 }
 
 - (void)updateEventEmitter:(const EventEmitter::Shared &)eventEmitter
 {
   const BOOL didChangeTarget = _eventEmitter != eventEmitter;
-  if (didChangeTarget) [self rnse_unregister];
+  // EventEmitter replacement is not view replacement. Re-publish the same
+  // identity to the new target without creating a transient unavailable node.
+  if (didChangeTarget) _didEmitRegistration = NO;
   [super updateEventEmitter:eventEmitter];
-  _didEmitRegistration = NO;
   [self rnse_registerIfPossible];
   [self rnse_emitRegistrationIfPossible];
 }
@@ -64,27 +80,69 @@ using namespace facebook::react;
 
 - (void)prepareForRecycle
 {
+  [self rnse_clearVisibilityLeases];
   [self rnse_unregister];
   [super prepareForRecycle];
+  _requestedHidden = [super isHidden];
 }
 
 - (void)invalidate
 {
+  [self rnse_clearVisibilityLeases];
   [self rnse_unregister];
   [super invalidate];
 }
 
+- (void)setHidden:(BOOL)hidden
+{
+  _requestedHidden = hidden;
+  [super setHidden:_visibilityLeaseCount > 0 ? YES : hidden];
+}
+
+- (void)rnse_acquireVisibilityLease
+{
+  _visibilityLeaseCount++;
+  if (_visibilityLeaseCount != 1) return;
+  _requestedHidden = [super isHidden];
+  [super setHidden:YES];
+}
+
+- (void)rnse_releaseVisibilityLease
+{
+  if (_visibilityLeaseCount == 0) return;
+  _visibilityLeaseCount--;
+  if (_visibilityLeaseCount == 0) [super setHidden:_requestedHidden];
+}
+
+- (void)rnse_clearVisibilityLeases
+{
+  if (_visibilityLeaseCount == 0) return;
+  _visibilityLeaseCount = 0;
+  [super setHidden:_requestedHidden];
+}
+
 - (void)rnse_registerIfPossible
 {
-  if (_mountGeneration != 0 || self.window == nil || self.tag <= 0 || !_eventEmitter) return;
+  if (self.window == nil || self.tag <= 0 || !_eventEmitter) return;
   const auto &eventTarget = _eventEmitter->getEventTarget();
   if (!eventTarget) return;
 
   RNSharedElementRegistry *registry = [RNSharedElementRegistry registryForView:self create:YES];
   if (registry == nil) return;
 
-  _registeredSurfaceId = (int32_t)eventTarget->getSurfaceId();
-  _registeredTag = (int32_t)self.tag;
+  const int32_t surfaceId = (int32_t)eventTarget->getSurfaceId();
+  const int32_t tag = (int32_t)self.tag;
+  if (_mountGeneration != 0) {
+    if (_registry == registry &&
+        _registeredSurfaceId == surfaceId &&
+        _registeredTag == tag) return;
+    // A real registry/surface/tag change is a new identity. Transient window
+    // detachment and EventEmitter replacement deliberately do not reach here.
+    [self rnse_unregister];
+  }
+
+  _registeredSurfaceId = surfaceId;
+  _registeredTag = tag;
   _mountGeneration = [registry registerView:self
                                   surfaceId:_registeredSurfaceId
                                         tag:_registeredTag];
@@ -96,6 +154,8 @@ using namespace facebook::react;
 - (void)rnse_unregister
 {
   if (_mountGeneration == 0) return;
+  [self rnse_clearVisibilityLeases];
+  [self rnse_emitUnavailableIfPossible];
   [_registry unregisterView:self
                   surfaceId:_registeredSurfaceId
                         tag:_registeredTag
@@ -104,6 +164,22 @@ using namespace facebook::react;
   _registeredSurfaceId = 0;
   _registeredTag = 0;
   _mountGeneration = 0;
+  _didEmitRegistration = NO;
+}
+
+- (void)rnse_emitUnavailableIfPossible
+{
+  if (!_didEmitRegistration) return;
+  if (_eventEmitter) {
+    auto emitter = std::static_pointer_cast<const RNSharedElementHostEventEmitter>(_eventEmitter);
+    if (emitter) {
+      RNSharedElementHostEventEmitter::OnSharedElementNode event;
+      event.nodeHandle = 0;
+      event.surfaceId = 0;
+      event.mountGeneration = 0;
+      emitter->onSharedElementNode(std::move(event));
+    }
+  }
   _didEmitRegistration = NO;
 }
 

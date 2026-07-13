@@ -1,0 +1,137 @@
+# Architecture
+
+This package is a Fabric shared-element primitive, not a navigator. Its design is
+organized around one rule: the subsystem that owns a value is also responsible
+for keeping that value coherent for the whole transition.
+
+## Responsibility boundary
+
+| Responsibility | Owner | Reason |
+| --- | --- | --- |
+| Mounted endpoint identity | Native Fabric host | Only the mount pipeline can distinguish a current view from a recycled React tag. |
+| Layout, visible bounds, ancestor clipping | Native | JS measurements are asynchronous and can describe different commits. |
+| Immutable content and style capture | Native | Capture must be atomic with endpoint visibility and must never traverse React views per frame. |
+| Render planes and endpoint visibility | Native | Pixels, chrome, masks, and source restoration must change as one native transaction. |
+| Session lifecycle | Coordinator through native lifecycle events | Navigation must wait for capture and restoration rather than infer them from elapsed time. |
+| Animation progress | Driver adapter | RN Animated preserves the primitive API; Reanimated supplies the native-stack coordinator's one UI-thread clock. |
+| Navigation action and route state | Host application | The primitive remains navigator-neutral and does not depend on private navigator state. |
+
+Reanimated is intentionally not used for measurement, screenshots, clipping, or
+content rendering. Moving those jobs into worklets would duplicate native state
+and still require asynchronous access to mounted platform views. Conversely, the
+native renderer does not own route timing: a coordinator may drive it with any
+monotonic native-backed progress source.
+
+## Endpoint identity
+
+`SharedElement` mounts a transparent Fabric host. Once the host has a valid
+Fabric identity it publishes:
+
+```text
+(surfaceId, reactTag, mountGeneration)
+```
+
+The generation belongs to that native host lifetime, not to its window attachment.
+A temporary native-only detach publishes the all-zero unavailable sentinel without
+unregistering the host or releasing its visibility leases; re-attachment republishes
+the same tuple after the Fabric mount batch. Disposal, native host recycling, or a
+real surface/tag change unregisters the tuple and receives a fresh generation. A
+transition resolves and revalidates the complete tuple before capture; it never falls
+through to a newer mount with the same tag.
+
+`nodeFromRef` is retained as the upstream compatibility path, primarily for
+stable scene ancestors. Because an arbitrary React ref has no host registration,
+that path has tag-only identity. New endpoint code should use `SharedElement`.
+
+## Capture pipeline
+
+Each endpoint produces immutable descriptors before motion begins:
+
+1. resolve and revalidate the exact mounted source;
+2. capture layout, transforms, visible ancestor intersection, and native style;
+3. select a native image descriptor when intrinsic image geometry is available;
+4. otherwise rasterize the static subtree once;
+5. acquire a reference-counted visibility lease only after usable content and
+   style exist;
+6. publish lifecycle readiness for that exact session and endpoint tuple.
+
+The frame loop reads only immutable descriptors and reusable geometry objects.
+It does not walk the live hierarchy, decode images, allocate bitmaps, move native
+children, or call back into JavaScript.
+
+Raster captures preserve native scale up to 4,194,304 ARGB pixels (16 MiB) per
+endpoint, then sample down to that fixed budget. This prevents an oversized
+custom view from causing unbounded memory growth while retaining pixel density
+for normal phone surfaces. Dynamic compositor content such as video, maps, GL,
+and `SurfaceView` is outside the live-content contract.
+
+## Rendering model
+
+Both platforms keep one stable surface hierarchy per transition:
+
+```text
+shadow plane
+  background/chrome plane
+  clipped content
+    source pixels
+    destination pixels
+  foreground border plane
+```
+
+Geometry, corner masks, colors, border, shadow, and opacity are interpolated into
+those reusable planes. Transparent endpoints use complementary alpha. The
+keep-bottom-opaque photo dissolve is enabled only when both image descriptors
+prove they are opaque and both evaluated pixel planes cover the same region. A
+bitmap that already contains inseparable custom chrome suppresses the corresponding
+native chrome weight so it is never drawn twice.
+
+The source clone becomes visible as soon as source capture completes and remains
+visible while a late destination is being captured. Native endpoints are hidden
+with leases, not a remembered global boolean, so concurrent ownership restores
+the host's latest requested visibility exactly once.
+
+## Session protocol
+
+A coordinated session is atomic across all of its elements:
+
+1. mount every native transition with one positive `transitionId`;
+2. wait for every `start-ready` event;
+3. dispatch the single claimed navigation callback;
+4. bind generation-matched destinations and wait for every `ready` event;
+5. drive every transition with the same progress value;
+6. set every transition inactive together;
+7. wait for every `restored` event before accepting another request.
+
+Capture failure, endpoint replacement, and bounded deadlines move the session to
+restoration. Events whose session or endpoint tuple no longer matches are
+ignored. Navigation callbacks are claimed before invocation, so errors and late
+events cannot double-dispatch an action.
+
+## Navigation adapters
+
+The root API uses React Native Animated to preserve upstream primitive parity.
+`/reanimated` is a thin prop adapter over the same native view and contains no
+second renderer.
+
+The companion native-stack coordinator uses one Reanimated shared value because
+native-stack does not expose interactive transition progress. Coordinated routes
+therefore disable the competing native-stack animation and back gesture; ordinary
+and reduced-motion routes retain the application's native options. The isolated
+JS-stack adapter keeps its navigator-provided interactive progress for legacy
+gesture compatibility.
+
+## Change invariants
+
+A change is not acceptable if it introduces any of the following:
+
+- tag-only lookup for a registered endpoint;
+- live hierarchy traversal or bitmap allocation from the progress path;
+- JS-thread measurement as render truth;
+- more than one animation clock for a coordinated session;
+- endpoint hiding before a renderable clone exists;
+- restoration based only on animation completion;
+- a platform-specific rendering strategy without the same public semantics and
+  deterministic coverage on the other platform.
+
+See [SUPPORT_MATRIX.md](./SUPPORT_MATRIX.md) for the qualified feature boundary
+and release gate.

@@ -51,8 +51,7 @@ export type SharedElementTransitionPhase =
   | "end-ready"
   | "ready"
   | "restored"
-  | "capture-failed"
-  | "invalidated";
+  | "capture-failed";
 
 export type SharedElementIdentity = Readonly<{
   nodeHandle: number;

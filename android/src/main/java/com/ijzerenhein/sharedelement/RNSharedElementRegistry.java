@@ -1,7 +1,6 @@
 package com.ijzerenhein.sharedelement;
 
 import android.view.View;
-
 import androidx.annotation.Nullable;
 
 import java.lang.ref.WeakReference;

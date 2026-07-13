@@ -15,10 +15,14 @@ class RNSharedElementTransitionItem {
   private boolean mHidden;
   private boolean mNeedsStyle;
   private RNSharedElementStyle mStyle;
+  private RNSharedElementNode.Request mStyleRequest;
   private boolean mNeedsContent;
   private RNSharedElementContent mContent;
+  private RNSharedElementNode.Request mContentRequest;
   private RectF mClippedLayoutCache;
   private boolean mHasCalledOnMeasure;
+  private int mRequestGeneration;
+  private long mCaptureDeadlineMs;
 
   RNSharedElementTransitionItem(RNSharedElementNodeManager nodeManager, String name) {
     mNodeManager = nodeManager;
@@ -27,10 +31,14 @@ class RNSharedElementTransitionItem {
     mHidden = false;
     mNeedsStyle = false;
     mStyle = null;
+    mStyleRequest = null;
     mNeedsContent = false;
     mContent = null;
+    mContentRequest = null;
     mClippedLayoutCache = null;
     mHasCalledOnMeasure = false;
+    mRequestGeneration = 0;
+    mCaptureDeadlineMs = 0L;
   }
 
   String getName() {
@@ -61,6 +69,8 @@ class RNSharedElementTransitionItem {
       if (node != null) mNodeManager.release(node);
       return;
     }
+    cancelRequests();
+    releaseContent();
     if (mNode != null) {
       if (mHidden) mNode.releaseHideRef();
       mNodeManager.release(mNode);
@@ -75,9 +85,13 @@ class RNSharedElementTransitionItem {
     mContent = null;
     mClippedLayoutCache = null;
     mHasCalledOnMeasure = false;
+    mRequestGeneration++;
+    mCaptureDeadlineMs = 0L;
   }
 
   void restartSession() {
+    cancelRequests();
+    releaseContent();
     setHidden(false);
     mNeedsStyle = mNode != null;
     mStyle = null;
@@ -85,6 +99,8 @@ class RNSharedElementTransitionItem {
     mContent = null;
     mClippedLayoutCache = null;
     mHasCalledOnMeasure = false;
+    mRequestGeneration++;
+    mCaptureDeadlineMs = 0L;
   }
 
   boolean getNeedsStyle() {
@@ -96,6 +112,7 @@ class RNSharedElementTransitionItem {
   }
 
   void setStyle(RNSharedElementStyle style) {
+    mStyleRequest = null;
     mStyle = style;
   }
 
@@ -112,11 +129,58 @@ class RNSharedElementTransitionItem {
   }
 
   void setContent(RNSharedElementContent content) {
+    mContentRequest = null;
+    if (mContent != content) releaseContent();
     mContent = content;
   }
 
   RNSharedElementContent getContent() {
     return mContent;
+  }
+
+  int getRequestGeneration() {
+    return mRequestGeneration;
+  }
+
+  boolean accepts(RNSharedElementNode node, int generation) {
+    return mNode == node && mRequestGeneration == generation;
+  }
+
+  void setStyleRequest(RNSharedElementNode.Request request) {
+    mStyleRequest = request;
+  }
+
+  void setContentRequest(RNSharedElementNode.Request request) {
+    mContentRequest = request;
+  }
+
+  void cancelRequests() {
+    if (mNode != null) {
+      mNode.cancelRequest(mStyleRequest);
+      mNode.cancelRequest(mContentRequest);
+    }
+    mStyleRequest = null;
+    mContentRequest = null;
+  }
+
+  long ensureCaptureDeadline(long nowMs, long timeoutMs) {
+    if (mNode != null && mCaptureDeadlineMs == 0L) {
+      mCaptureDeadlineMs = nowMs + timeoutMs;
+    }
+    return mCaptureDeadlineMs;
+  }
+
+  long getCaptureDeadline() {
+    return mCaptureDeadlineMs;
+  }
+
+  void clearCaptureDeadline() {
+    mCaptureDeadlineMs = 0L;
+  }
+
+  private void releaseContent() {
+    if (mContent != null) mContent.release();
+    mContent = null;
   }
 
   void setHasCalledOnMeasure(boolean hasCalledOnMeasure) {
@@ -150,7 +214,9 @@ class RNSharedElementTransitionItem {
       if (!(parentView instanceof ViewGroup)) break;
       ViewGroup viewGroup = (ViewGroup) parentView;
 
-      if (viewGroup.getClipChildren()) {
+      // ReactViewGroup applies overflow hidden/scroll in dispatchDraw even when
+      // ViewGroup.clipChildren alone does not describe that behavior.
+      if (RNSharedElementClipping.clipsTransitionBounds(viewGroup)) {
         RNSharedElementStyle.getLayoutOnScreen(viewGroup, bounds);
 
         if (!clippedLayout.intersect(bounds)) {

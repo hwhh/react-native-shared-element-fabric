@@ -10,10 +10,23 @@ import com.facebook.react.uimanager.events.RCTEventEmitter;
 final class OnSharedElementNodeEvent extends Event<OnSharedElementNodeEvent> {
   static final String EVENT_NAME = "topSharedElementNode";
 
+  private final int nodeHandle;
+  private final int nodeSurfaceId;
   private final int generation;
 
   OnSharedElementNodeEvent(int surfaceId, int reactTag, int generation) {
-    super(surfaceId, reactTag);
+    this(surfaceId, reactTag, reactTag, surfaceId, generation);
+  }
+
+  OnSharedElementNodeEvent(
+      int eventSurfaceId,
+      int eventReactTag,
+      int nodeHandle,
+      int nodeSurfaceId,
+      int generation) {
+    super(eventSurfaceId, eventReactTag);
+    this.nodeHandle = nodeHandle;
+    this.nodeSurfaceId = nodeSurfaceId;
     this.generation = generation;
   }
 
@@ -31,8 +44,8 @@ final class OnSharedElementNodeEvent extends Event<OnSharedElementNodeEvent> {
   @Override
   protected WritableMap getEventData() {
     WritableMap event = Arguments.createMap();
-    event.putInt("nodeHandle", getViewTag());
-    event.putInt("surfaceId", getSurfaceId());
+    event.putInt("nodeHandle", nodeHandle);
+    event.putInt("surfaceId", nodeSurfaceId);
     event.putInt("mountGeneration", generation);
     return event;
   }

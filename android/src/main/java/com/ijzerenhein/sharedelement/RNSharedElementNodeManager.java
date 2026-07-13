@@ -46,7 +46,7 @@ final class RNSharedElementNodeManager {
       RNSharedElementNode node = nodes.get(key);
       if (node != null) {
         node.addRef();
-        node.resolveOnMount(view, ancestor);
+        node.resolveOnMount(view, ancestor, styleConfig);
         return node;
       }
       node = new RNSharedElementNode(

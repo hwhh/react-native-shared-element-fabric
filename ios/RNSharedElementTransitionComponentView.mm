@@ -12,6 +12,8 @@
 
 #import "RNSharedElementTransitionComponentView.h"
 
+#include <string>
+
 #import <react/renderer/components/RNSharedElementSpec/ComponentDescriptors.h>
 #import <react/renderer/components/RNSharedElementSpec/EventEmitters.h>
 #import <react/renderer/components/RNSharedElementSpec/Props.h>
@@ -23,7 +25,6 @@
 #import "RNSharedElementNodeKey.h"
 #import "RNSharedElementNodeManager.h"
 #import "RNSharedElementRegistry.h"
-#import "RNSharedElementTransitionModule.h"
 #import "RNSharedElementTypes.h"
 
 using namespace facebook::react;
@@ -36,6 +37,17 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
   RNSESlotEndAncestor = 3,
 };
 
+static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
+  const std::string& json)
+{
+  if (json.empty()) return nil;
+  NSData* data = [NSData dataWithBytes:json.data() length:json.size()];
+  id value = [NSJSONSerialization JSONObjectWithData:data
+                                             options:0
+                                               error:nil];
+  return [value isKindOfClass:[NSDictionary class]] ? value : nil;
+}
+
 @interface RNSharedElementTransitionComponentView () <RCTRNSharedElementTransitionViewProtocol>
 - (nullable UIView*)rnse_findViewWithTag:(NSInteger)tag inView:(nullable UIView*)view;
 - (void)rnse_emitLifecyclePhase:(NSString*)phase reason:(NSString*)reason;
@@ -43,7 +55,7 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
 
 @implementation RNSharedElementTransitionComponentView {
   RNSharedElementTransition* _transition;
-  __weak RNSharedElementRegistry* _registry;
+  RNSharedElementRegistry* _registry;
 
   // Last-applied composite identity per slot. updateProps runs for every
   // animated nodePosition frame, so unchanged endpoints must stay allocation-
@@ -55,6 +67,7 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
   int _appliedAncestorSurfaceId[4];
   int _appliedAncestorHandle[4];
   int _appliedAncestorMountGeneration[4];
+  std::string _appliedNodeStyle[4];
 }
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
@@ -67,6 +80,11 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
   if (self = [super initWithFrame:frame]) {
     static const auto defaultProps = std::make_shared<const RNSharedElementTransitionProps>();
     _props = defaultProps;
+    // The Fabric host is absolute-fill and contains a sparse transition
+    // renderer. An opaque host with a clear background leaves undefined tiles
+    // in simulator recordings and can flash black on real compositors.
+    self.opaque = NO;
+    self.backgroundColor = UIColor.clearColor;
     [self rnse_resetAppliedSlots];
   }
   return self;
@@ -81,6 +99,7 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
   _appliedAncestorSurfaceId[slot] = -1;
   _appliedAncestorHandle[slot] = -1;
   _appliedAncestorMountGeneration[slot] = -1;
+  _appliedNodeStyle[slot].clear();
 }
 
 - (void)rnse_resetAppliedSlots
@@ -132,9 +151,14 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
 
 - (void)rnse_ensureTransition
 {
-  RNSharedElementRegistry* registry = self.window == nil
-    ? nil
-    : [RNSharedElementRegistry registryForView:self create:YES];
+  // Fabric can transiently detach a component view while moving native-stack
+  // scenes. A nil window is not a registry replacement: keep the engine, node
+  // leases, and capture session intact until the view either joins a different
+  // window or is explicitly recycled/invalidated.
+  if (self.window == nil) return;
+
+  RNSharedElementRegistry* registry =
+    [RNSharedElementRegistry registryForView:self create:YES];
 
   if (_registry != registry) {
     [self rnse_teardownTransition];
@@ -147,15 +171,10 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
 
 #pragma mark - React-tag resolution (Fabric)
 
-// Load-bearing replacement for the old-arch [bridge.uiManager viewForReactTag:].
-//
-// Under Fabric, RCTComponentViewRegistry stamps every mounted component view's
-// UIView.tag with its react tag (RCTComponentViewRegistry.mm: `view.tag = tag`).
-// So we resolve a react tag by searching the window subtree for the view whose
-// .tag matches — this needs NO surface presenter, which matters because under
-// bridgeless RN the RCTBridgeProxy does not expose one. Runs on the main thread
-// (updateProps always does) and only when a node handle actually changes, so the
-// tree walk is infrequent, not per-frame.
+// Compatibility fallback for public nodeFromRef() handles, whose generation is
+// zero because an arbitrary native ref is not an RNSharedElementHost. Modern
+// SharedElement endpoints use the exact window registry and never walk the
+// hierarchy. This fallback runs only when such a handle changes, never per frame.
 - (nullable UIView*)rnse_resolveViewForTag:(int)tag
 {
   if (tag <= 0) return nil;
@@ -186,23 +205,28 @@ typedef NS_ENUM(NSInteger, RNSESlot) {
 {
   if (_transition == nil) return;
 
-  // A session replacement first restores the old endpoint generation while its
-  // identity is still intact. The new session is then installed inactive and is
-  // activated only after all endpoint props below have been applied.
+  // Deactivate before mutating any identity whenever the old active session is
+  // ending. This restores its own endpoint generation and emits its lifecycle
+  // payload before either a replacement session or inactive props are applied.
   BOOL sessionChanged = _transition.transitionId != (NSInteger)newProps.transitionId;
-  if (sessionChanged && _transition.isActive) _transition.active = NO;
+  BOOL shouldDeactivate =
+    _transition.isActive && (sessionChanged || !newProps.active);
+  if (shouldDeactivate) _transition.active = NO;
   _transition.transitionId = (NSInteger)newProps.transitionId;
 
   _transition.nodePosition = (CGFloat)newProps.nodePosition;
   _transition.animation = (RNSharedElementAnimation)newProps.animation;
   _transition.resize = (RNSharedElementResize)newProps.resize;
   _transition.align = (RNSharedElementAlign)newProps.align;
+  [_transition setStartNodeConfigured:newProps.startNode.node.nodeHandle > 0
+                    endNodeConfigured:newProps.endNode.node.nodeHandle > 0];
 
   [self rnse_applySlot:RNSESlotStartNode
                 handle:(int)newProps.startNode.node.nodeHandle
              surfaceId:(int)newProps.startNode.node.surfaceId
        mountGeneration:(int)newProps.startNode.node.mountGeneration
               isParent:newProps.startNode.node.isParent
+              nodeStyle:newProps.startNode.node.nodeStyle
      ancestorSurfaceId:(int)newProps.startNode.ancestor.surfaceId
         ancestorHandle:(int)newProps.startNode.ancestor.nodeHandle
 ancestorMountGeneration:(int)newProps.startNode.ancestor.mountGeneration];
@@ -211,6 +235,7 @@ ancestorMountGeneration:(int)newProps.startNode.ancestor.mountGeneration];
              surfaceId:(int)newProps.startNode.ancestor.surfaceId
        mountGeneration:(int)newProps.startNode.ancestor.mountGeneration
               isParent:newProps.startNode.ancestor.isParent
+              nodeStyle:newProps.startNode.ancestor.nodeStyle
      ancestorSurfaceId:0
         ancestorHandle:0
 ancestorMountGeneration:0];
@@ -219,6 +244,7 @@ ancestorMountGeneration:0];
              surfaceId:(int)newProps.endNode.node.surfaceId
        mountGeneration:(int)newProps.endNode.node.mountGeneration
               isParent:newProps.endNode.node.isParent
+              nodeStyle:newProps.endNode.node.nodeStyle
      ancestorSurfaceId:(int)newProps.endNode.ancestor.surfaceId
         ancestorHandle:(int)newProps.endNode.ancestor.nodeHandle
 ancestorMountGeneration:(int)newProps.endNode.ancestor.mountGeneration];
@@ -227,6 +253,7 @@ ancestorMountGeneration:(int)newProps.endNode.ancestor.mountGeneration];
              surfaceId:(int)newProps.endNode.ancestor.surfaceId
        mountGeneration:(int)newProps.endNode.ancestor.mountGeneration
               isParent:newProps.endNode.ancestor.isParent
+              nodeStyle:newProps.endNode.ancestor.nodeStyle
      ancestorSurfaceId:0
         ancestorHandle:0
 ancestorMountGeneration:0];
@@ -241,15 +268,15 @@ ancestorMountGeneration:0];
   [super updateProps:props oldProps:oldProps];
 }
 
-// Mirrors old-arch nodeFromJson + view.startNode/... assignment. The engine's
-// transition-item setter balances node refcounts (acquire bumps; assigning the
-// same cached node releases the redundant acquire), so applying only on change
-// keeps refcounts correct without per-frame registry lookups.
+// The engine's transition-item setter balances node refcounts (acquire bumps;
+// assigning the same cached node releases the redundant acquire), so applying
+// only on change keeps refcounts correct without per-frame registry lookups.
 - (void)rnse_applySlot:(RNSESlot)slot
                 handle:(int)handle
              surfaceId:(int)surfaceId
        mountGeneration:(int)mountGeneration
               isParent:(BOOL)isParent
+              nodeStyle:(const std::string&)nodeStyle
      ancestorSurfaceId:(int)ancestorSurfaceId
         ancestorHandle:(int)ancestorHandle
 ancestorMountGeneration:(int)ancestorMountGeneration
@@ -258,6 +285,7 @@ ancestorMountGeneration:(int)ancestorMountGeneration
       surfaceId == _appliedSurfaceId[slot] &&
       mountGeneration == _appliedMountGeneration[slot] &&
       isParent == _appliedIsParent[slot] &&
+      nodeStyle == _appliedNodeStyle[slot] &&
       ancestorSurfaceId == _appliedAncestorSurfaceId[slot] &&
       ancestorHandle == _appliedAncestorHandle[slot] &&
       ancestorMountGeneration == _appliedAncestorMountGeneration[slot]) return;
@@ -286,13 +314,17 @@ ancestorMountGeneration:(int)ancestorMountGeneration
       ancestorSurfaceId:(int32_t)ancestorSurfaceId
       ancestorTag:(int32_t)ancestorHandle
       ancestorGeneration:(int32_t)ancestorMountGeneration];
-    node = [_registry.nodeManager acquireKey:nodeKey view:view];
+    NSDictionary<NSString*, id>* styleConfig = RNSEStyleConfigFromJSON(nodeStyle);
+    node = [_registry.nodeManager acquireKey:nodeKey
+                                        view:view
+                                 styleConfig:styleConfig];
   }
 
   _appliedHandle[slot] = handle;
   _appliedSurfaceId[slot] = surfaceId;
   _appliedMountGeneration[slot] = mountGeneration;
   _appliedIsParent[slot] = isParent;
+  _appliedNodeStyle[slot] = nodeStyle;
   _appliedAncestorSurfaceId[slot] = ancestorSurfaceId;
   _appliedAncestorHandle[slot] = ancestorHandle;
   _appliedAncestorMountGeneration[slot] = ancestorMountGeneration;

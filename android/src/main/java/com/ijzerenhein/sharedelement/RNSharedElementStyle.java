@@ -6,13 +6,21 @@ import android.graphics.Color;
 import android.graphics.Matrix;
 import android.view.View;
 import android.view.ViewParent;
+import android.widget.ImageView;
 import android.content.Context;
 import androidx.annotation.Size;
 
-import com.facebook.react.uimanager.PixelUtil;
+import com.facebook.react.bridge.ColorPropConverter;
 import com.facebook.react.bridge.ReadableMap;
+import com.facebook.react.bridge.ReadableType;
+import com.facebook.react.uimanager.BackgroundStyleApplicator;
+import com.facebook.react.uimanager.LengthPercentage;
+import com.facebook.react.uimanager.PixelUtil;
+import com.facebook.react.uimanager.style.BorderRadiusProp;
+import com.facebook.react.uimanager.style.BorderStyle;
+import com.facebook.react.uimanager.style.LogicalEdge;
+import com.facebook.drawee.view.GenericDraweeView;
 import com.facebook.drawee.drawable.ScalingUtils.ScaleType;
-import com.facebook.drawee.drawable.ScalingUtils.InterpolatingScaleType;
 import com.facebook.react.views.image.ImageResizeMode;
 import com.facebook.react.modules.i18nmanager.I18nUtil;
 
@@ -63,67 +71,237 @@ public class RNSharedElementStyle {
   }
 
   RNSharedElementStyle(ReadableMap config, Context context) {
+    if (config == null) return;
+
     // Pre-fill the style with the style-config
-    if (config.hasKey("opacity")) opacity = (float) config.getDouble("opacity");
-    if (config.hasKey("backgroundColor")) backgroundColor = config.getInt("backgroundColor");
-    if (config.hasKey("borderColor")) borderColor = config.getInt("borderColor");
-    if (config.hasKey("borderWidth"))
-      borderWidth = PixelUtil.toPixelFromDIP((float) config.getDouble("borderWidth"));
-    if (config.hasKey("borderStyle")) borderStyle = config.getString("borderStyle");
-    if (config.hasKey("resizeMode"))
-      scaleType = ImageResizeMode.toScaleType(config.getString("resizeMode"));
-    if (config.hasKey("elevation"))
-      elevation = PixelUtil.toPixelFromDIP((float) config.getDouble("elevation"));
+    Double configuredOpacity = configuredFiniteNumber(config, "opacity");
+    if (configuredOpacity != null) opacity = configuredOpacity.floatValue();
+    backgroundColor = configuredColor(config, "backgroundColor", context, backgroundColor);
+    borderColor = configuredColor(config, "borderColor", context, borderColor);
+    Float configuredBorderWidth = configuredDip(config, "borderWidth");
+    if (configuredBorderWidth != null) borderWidth = configuredBorderWidth;
+    String configuredBorderStyle = configuredEnum(
+            config, "borderStyle", "solid", "dotted", "dashed");
+    if (configuredBorderStyle != null) borderStyle = configuredBorderStyle;
+    String configuredResizeMode = configuredEnum(
+            config, "resizeMode", "cover", "contain", "stretch", "repeat", "center");
+    if (configuredResizeMode != null)
+      scaleType = ImageResizeMode.toScaleType(configuredResizeMode);
+    Float configuredElevation = configuredDip(config, "elevation");
+    if (configuredElevation != null) elevation = configuredElevation;
 
     // Border-radius
     boolean isRTL = I18nUtil.getInstance().isRTL(context);
-    if (config.hasKey("borderRadius")) {
-      float borderRadius = PixelUtil.toPixelFromDIP((float) config.getDouble("borderRadius"));
+    Float borderRadius = configuredDip(config, "borderRadius");
+    if (borderRadius != null) {
       borderTopLeftRadius = borderRadius;
       borderTopRightRadius = borderRadius;
       borderBottomLeftRadius = borderRadius;
       borderBottomRightRadius = borderRadius;
     }
-    if (config.hasKey("borderTopEndRadius")) {
-      float borderRadius = PixelUtil.toPixelFromDIP((float) config.getDouble("borderTopEndRadius"));
+    borderRadius = configuredDip(config, "borderTopEndRadius");
+    if (borderRadius != null) {
       if (isRTL) {
         borderTopLeftRadius = borderRadius;
       } else {
         borderTopRightRadius = borderRadius;
       }
     }
-    if (config.hasKey("borderTopStartRadius")) {
-      float borderRadius = PixelUtil.toPixelFromDIP((float) config.getDouble("borderTopStartRadius"));
+    borderRadius = configuredDip(config, "borderTopStartRadius");
+    if (borderRadius != null) {
       if (isRTL) {
         borderTopRightRadius = borderRadius;
       } else {
         borderTopLeftRadius = borderRadius;
       }
     }
-    if (config.hasKey("borderBottomEndRadius")) {
-      float borderRadius = PixelUtil.toPixelFromDIP((float) config.getDouble("borderBottomEndRadius"));
+    borderRadius = configuredDip(config, "borderBottomEndRadius");
+    if (borderRadius != null) {
       if (isRTL) {
         borderBottomLeftRadius = borderRadius;
       } else {
         borderBottomRightRadius = borderRadius;
       }
     }
-    if (config.hasKey("borderBottomStartRadius")) {
-      float borderRadius = PixelUtil.toPixelFromDIP((float) config.getDouble("borderBottomStartRadius"));
+    borderRadius = configuredDip(config, "borderBottomStartRadius");
+    if (borderRadius != null) {
       if (isRTL) {
         borderBottomRightRadius = borderRadius;
       } else {
         borderBottomLeftRadius = borderRadius;
       }
     }
-    if (config.hasKey("borderTopLeftRadius"))
-      borderTopLeftRadius = PixelUtil.toPixelFromDIP((float) config.getDouble("borderTopLeftRadius"));
-    if (config.hasKey("borderTopRightRadius"))
-      borderTopRightRadius = PixelUtil.toPixelFromDIP((float) config.getDouble("borderTopRightRadius"));
-    if (config.hasKey("borderBottomLeftRadius"))
-      borderBottomLeftRadius = PixelUtil.toPixelFromDIP((float) config.getDouble("borderBottomLeftRadius"));
-    if (config.hasKey("borderBottomRightRadius"))
-      borderBottomRightRadius = PixelUtil.toPixelFromDIP((float) config.getDouble("borderBottomRightRadius"));
+    borderRadius = configuredDip(config, "borderTopLeftRadius");
+    if (borderRadius != null) borderTopLeftRadius = borderRadius;
+    borderRadius = configuredDip(config, "borderTopRightRadius");
+    if (borderRadius != null) borderTopRightRadius = borderRadius;
+    borderRadius = configuredDip(config, "borderBottomLeftRadius");
+    if (borderRadius != null) borderBottomLeftRadius = borderRadius;
+    borderRadius = configuredDip(config, "borderBottomRightRadius");
+    if (borderRadius != null) borderBottomRightRadius = borderRadius;
+  }
+
+  private static Double configuredFiniteNumber(ReadableMap config, String key) {
+    if (!config.hasKey(key) || config.isNull(key)) return null;
+    try {
+      if (config.getType(key) != ReadableType.Number) return null;
+      double value = config.getDouble(key);
+      return Double.isNaN(value) || Double.isInfinite(value) ? null : value;
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private static Float configuredDip(ReadableMap config, String key) {
+    Double value = configuredFiniteNumber(config, key);
+    return value == null ? null : PixelUtil.toPixelFromDIP(value.floatValue());
+  }
+
+  private static String configuredEnum(ReadableMap config, String key, String... allowed) {
+    if (!config.hasKey(key) || config.isNull(key)) return null;
+    try {
+      if (config.getType(key) != ReadableType.String) return null;
+      String value = config.getString(key);
+      for (String candidate : allowed) {
+        if (candidate.equals(value)) return value;
+      }
+      return null;
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private static int configuredColor(
+          ReadableMap config,
+          String key,
+          Context context,
+          int fallback) {
+    if (!config.hasKey(key) || config.isNull(key)) return fallback;
+
+    try {
+      ReadableType type = config.getType(key);
+      Object value;
+      if (type == ReadableType.Number) {
+        value = config.getDouble(key);
+      } else if (type == ReadableType.Map) {
+        value = config.getMap(key);
+      } else {
+        return fallback;
+      }
+      return ColorPropConverter.getColor(value, context, fallback);
+    } catch (RuntimeException ignored) {
+      return fallback;
+    }
+  }
+
+  /** Overlays actual mounted-view chrome on the JS style bag, which may be empty under Fabric. */
+  static void applyNativeStyle(View view, RNSharedElementStyle style) {
+    Integer backgroundColor = BackgroundStyleApplicator.getBackgroundColor(view);
+    if (backgroundColor != null) style.backgroundColor = backgroundColor;
+
+    Float borderWidth = firstBorderWidth(view);
+    if (borderWidth != null) style.borderWidth = PixelUtil.toPixelFromDIP(borderWidth);
+    Integer borderColor = firstBorderColor(view);
+    if (borderColor != null) style.borderColor = borderColor;
+    BorderStyle borderStyle = BackgroundStyleApplicator.getBorderStyle(view);
+    if (borderStyle != null) {
+      switch (borderStyle) {
+        case DASHED:
+          style.borderStyle = "dashed";
+          break;
+        case DOTTED:
+          style.borderStyle = "dotted";
+          break;
+        case SOLID:
+        default:
+          style.borderStyle = "solid";
+          break;
+      }
+    }
+
+    float referenceSizeDip = PixelUtil.toDIPFromPixel(
+            Math.min(view.getWidth(), view.getHeight()));
+    style.borderTopLeftRadius = nativeRadius(
+            view,
+            BorderRadiusProp.BORDER_TOP_LEFT_RADIUS,
+            referenceSizeDip,
+            style.borderTopLeftRadius);
+    style.borderTopRightRadius = nativeRadius(
+            view,
+            BorderRadiusProp.BORDER_TOP_RIGHT_RADIUS,
+            referenceSizeDip,
+            style.borderTopRightRadius);
+    style.borderBottomRightRadius = nativeRadius(
+            view,
+            BorderRadiusProp.BORDER_BOTTOM_RIGHT_RADIUS,
+            referenceSizeDip,
+            style.borderBottomRightRadius);
+    style.borderBottomLeftRadius = nativeRadius(
+            view,
+            BorderRadiusProp.BORDER_BOTTOM_LEFT_RADIUS,
+            referenceSizeDip,
+            style.borderBottomLeftRadius);
+
+    if (view instanceof GenericDraweeView) {
+      ScaleType nativeScaleType = ((GenericDraweeView) view)
+              .getHierarchy()
+              .getActualImageScaleType();
+      if (nativeScaleType != null) style.scaleType = nativeScaleType;
+    } else if (view instanceof ImageView) {
+      style.scaleType = scaleTypeForImageView((ImageView) view);
+    }
+    style.elevation = view.getElevation();
+  }
+
+  private static Float firstBorderWidth(View view) {
+    Float value = BackgroundStyleApplicator.getBorderWidth(view, LogicalEdge.ALL);
+    if (value != null) return value;
+    value = BackgroundStyleApplicator.getBorderWidth(view, LogicalEdge.LEFT);
+    if (value != null) return value;
+    value = BackgroundStyleApplicator.getBorderWidth(view, LogicalEdge.TOP);
+    if (value != null) return value;
+    value = BackgroundStyleApplicator.getBorderWidth(view, LogicalEdge.RIGHT);
+    return value != null
+            ? value
+            : BackgroundStyleApplicator.getBorderWidth(view, LogicalEdge.BOTTOM);
+  }
+
+  private static Integer firstBorderColor(View view) {
+    Integer value = BackgroundStyleApplicator.getBorderColor(view, LogicalEdge.ALL);
+    if (value != null) return value;
+    value = BackgroundStyleApplicator.getBorderColor(view, LogicalEdge.LEFT);
+    if (value != null) return value;
+    value = BackgroundStyleApplicator.getBorderColor(view, LogicalEdge.TOP);
+    if (value != null) return value;
+    value = BackgroundStyleApplicator.getBorderColor(view, LogicalEdge.RIGHT);
+    return value != null
+            ? value
+            : BackgroundStyleApplicator.getBorderColor(view, LogicalEdge.BOTTOM);
+  }
+
+  private static float nativeRadius(
+          View view,
+          BorderRadiusProp corner,
+          float referenceSizeDip,
+          float fallbackPixels) {
+    LengthPercentage radius = BackgroundStyleApplicator.getBorderRadius(view, corner);
+    if (radius == null) {
+      radius = BackgroundStyleApplicator.getBorderRadius(view, BorderRadiusProp.BORDER_RADIUS);
+    }
+    return radius != null
+            ? PixelUtil.toPixelFromDIP(radius.resolve(referenceSizeDip))
+            : fallbackPixels;
+  }
+
+  private static ScaleType scaleTypeForImageView(ImageView imageView) {
+    ImageView.ScaleType scaleType = imageView.getScaleType();
+    if (scaleType == ImageView.ScaleType.CENTER_CROP) return ScaleType.CENTER_CROP;
+    if (scaleType == ImageView.ScaleType.CENTER_INSIDE) return ScaleType.CENTER_INSIDE;
+    if (scaleType == ImageView.ScaleType.CENTER) return ScaleType.CENTER;
+    if (scaleType == ImageView.ScaleType.FIT_CENTER) return ScaleType.FIT_CENTER;
+    if (scaleType == ImageView.ScaleType.FIT_START) return ScaleType.FIT_START;
+    if (scaleType == ImageView.ScaleType.FIT_END) return ScaleType.FIT_END;
+    return ScaleType.FIT_XY;
   }
 
   int compare(RNSharedElementStyle style) {
@@ -154,6 +332,26 @@ public class RNSharedElementStyle {
     return normalizeLayout(compensateForTransforms, style.layout, style, parentOffset);
   }
 
+  static void normalizeLayoutInto(
+          RectF out,
+          boolean compensateForTransforms,
+          RectF layout,
+          RNSharedElementStyle style,
+          @Size(2) int[] parentOffset,
+          Matrix inverseTransform) {
+    if (layout == null) {
+      out.setEmpty();
+      return;
+    }
+    out.set(layout);
+    if (!compensateForTransforms || style == null) return;
+
+    out.offset(-parentOffset[0], -parentOffset[1]);
+    inverseTransform.reset();
+    if (style.ancestorTransform.invert(inverseTransform)) inverseTransform.mapRect(out);
+    out.offset(parentOffset[0], parentOffset[1]);
+  }
+
   static RectF normalizeLayout(boolean compensateForTransforms, RectF layout, RNSharedElementStyle style, @Size(2) int[] parentOffset) {
     if (layout == null) return EMPTY_RECTF;
 
@@ -178,27 +376,6 @@ public class RNSharedElementStyle {
     return scaleType1 == scaleType2;
   }
 
-  static ScaleType getInterpolatingScaleType(RNSharedElementStyle style1, RectF layout1, RNSharedElementStyle style2, RectF layout2, float position) {
-    if (style1.scaleType == style2.scaleType) return style1.scaleType;
-    InterpolatingScaleType scaleType = new InterpolatingScaleType(
-            style1.scaleType,
-            style2.scaleType,
-            new Rect(0, 0, (int)layout1.width(), (int)layout1.height()),
-            new Rect(0, 0, (int)layout2.width(), (int)layout2.height())
-    );
-    scaleType.setValue(position);
-    return scaleType;
-  }
-
-  static RectF getInterpolatedLayout(RectF layout1, RectF layout2, float position) {
-    return new RectF(
-            (layout1.left + ((layout2.left - layout1.left) * position)),
-            (layout1.top + ((layout2.top - layout1.top) * position)),
-            (layout1.right + ((layout2.right - layout1.right) * position)),
-            (layout1.bottom + ((layout2.bottom - layout1.bottom) * position))
-    );
-  }
-
   static int getInterpolatedColor(int color1, int color2, float position) {
     int redA = Color.red(color1);
     int greenA = Color.green(color1);
@@ -216,15 +393,15 @@ public class RNSharedElementStyle {
     );
   }
 
-  static RNSharedElementStyle getInterpolatedStyle(
+  static RNSharedElementStyle getInterpolatedStyleInto(
+          RNSharedElementStyle result,
           RNSharedElementStyle style1,
-          RectF layout1,
           RNSharedElementStyle style2,
-          RectF layout2,
           float position
   ) {
-    RNSharedElementStyle result = new RNSharedElementStyle();
-    result.scaleType = RNSharedElementStyle.getInterpolatingScaleType(style1, layout1, style2, layout2, position);
+    // Content aspect geometry is evaluated separately from immutable endpoint modes. The
+    // renderer never asks an interpolated Fresco ScaleType to mutate a live hierarchy.
+    result.scaleType = position < 0.5f ? style1.scaleType : style2.scaleType;
     result.opacity = style1.opacity + ((style2.opacity - style1.opacity) * position);
     result.backgroundColor = RNSharedElementStyle.getInterpolatedColor(style1.backgroundColor, style2.backgroundColor, position);
     result.borderTopLeftRadius = style1.borderTopLeftRadius + ((style2.borderTopLeftRadius - style1.borderTopLeftRadius) * position);

@@ -21,30 +21,28 @@
 
 - (RNSharedElementNode*)acquireKey:(RNSharedElementNodeKey*)nodeKey view:(UIView*)view
 {
+  return [self acquireKey:nodeKey view:view styleConfig:nil];
+}
+
+- (RNSharedElementNode*)acquireKey:(RNSharedElementNodeKey*)nodeKey
+                              view:(UIView*)view
+                       styleConfig:(NSDictionary<NSString*, id>*)styleConfig
+{
   @synchronized(_items)
   {
     RNSharedElementNode* node = [_items objectForKey:nodeKey];
     if (node != nil) {
       node.refCount = node.refCount + 1;
+      [node updateStyleConfig:styleConfig];
       return node;
     }
-    node = [[RNSharedElementNode alloc]initWithKey:nodeKey view:view];
+    node = [[RNSharedElementNode alloc]
+      initWithKey:nodeKey
+      view:view
+      styleConfig:styleConfig];
     [_items setObject:node forKey:nodeKey];
     return node;
   }
-}
-
-- (RNSharedElementNode*)acquire:(NSNumber*)reactTag view:(UIView*)view isParent:(BOOL)isParent
-{
-  RNSharedElementNodeKey* nodeKey = [[RNSharedElementNodeKey alloc]
-    initWithSurfaceId:0
-    reactTag:(int32_t)reactTag.intValue
-    mountGeneration:0
-    isParent:isParent
-    ancestorSurfaceId:0
-    ancestorTag:0
-    ancestorGeneration:0];
-  return [self acquireKey:nodeKey view:view];
 }
 
 - (long) release:(RNSharedElementNode*) node

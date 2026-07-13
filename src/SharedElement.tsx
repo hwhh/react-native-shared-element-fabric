@@ -14,12 +14,14 @@ export type SharedElementProps = ViewProps &
   }>;
 
 export class SharedElement extends React.PureComponent<SharedElementProps> {
-  private hostRef: React.ElementRef<typeof RNSharedElementHostView> | null = null;
+  private hostRef: React.ElementRef<typeof RNSharedElementHostView> | null =
+    null;
   private registration: SharedElementNodeEvent | null = null;
   private node: SharedElementNode | null = null;
 
   componentDidUpdate(previous: SharedElementProps) {
     if (previous.onNode !== this.props.onNode && this.node) {
+      previous.onNode?.(null);
       this.props.onNode?.(this.node);
     }
   }
@@ -53,11 +55,14 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
       surfaceId: registration.surfaceId,
       mountGeneration: registration.mountGeneration,
       isParent: true,
+      // Fabric can flatten a styled empty child into this host. Preserve the
+      // declarative child props as a platform-neutral capture fallback.
+      parentInstance: this,
     });
   }
 
   private onSetRef = (
-    ref: React.ElementRef<typeof RNSharedElementHostView> | null
+    ref: React.ElementRef<typeof RNSharedElementHostView> | null,
   ) => {
     this.hostRef = ref;
     if (!ref) this.registration = null;
@@ -67,7 +72,16 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
   private onSharedElementNode = (event: {
     nativeEvent: SharedElementNodeEvent;
   }) => {
-    this.registration = event.nativeEvent;
+    const registration = event.nativeEvent;
+    // Native hosts also publish a zero identity when Fabric detaches them
+    // without unmounting this React component (for example clipped list rows).
+    // Never leave the last mounted generation available to a coordinator.
+    this.registration =
+      registration.nodeHandle > 0 &&
+      registration.surfaceId > 0 &&
+      registration.mountGeneration > 0
+        ? registration
+        : null;
     this.updateNode();
   };
 

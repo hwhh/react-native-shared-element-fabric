@@ -6,9 +6,11 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <CoreImage/CoreImage.h>
+#import <float.h>
 #import <React/RCTDefines.h>
 #import <React/UIView+React.h>
 #import "RNSharedElementTransition.h"
+#import "RNSharedElementTransitionGeometry.h"
 #import "RNSharedElementTransitionItem.h"
 #import "RNSharedElementTransitionMath.h"
 
@@ -18,31 +20,90 @@
 #define ITEM_END 3
 #define RNSE_CAPTURE_TIMEOUT_SECONDS 1.25
 
+#define RNSE_ASSERT_GEOMETRY_ENUM(NATIVE_VALUE, GEOMETRY_VALUE) \
+  _Static_assert((NSInteger)NATIVE_VALUE == (NSInteger)GEOMETRY_VALUE, \
+                 "native and pure geometry enum values must stay in sync")
+
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementResizeAuto, RNSharedElementGeometryResizeAuto);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementResizeStretch, RNSharedElementGeometryResizeStretch);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementResizeClip, RNSharedElementGeometryResizeClip);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementResizeNone, RNSharedElementGeometryResizeNone);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementAlignAuto, RNSharedElementGeometryAlignAuto);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementAlignLeftTop, RNSharedElementGeometryAlignLeftTop);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementAlignLeftCenter, RNSharedElementGeometryAlignLeftCenter);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementAlignLeftBottom, RNSharedElementGeometryAlignLeftBottom);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementAlignRightTop, RNSharedElementGeometryAlignRightTop);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementAlignRightCenter, RNSharedElementGeometryAlignRightCenter);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementAlignRightBottom, RNSharedElementGeometryAlignRightBottom);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementAlignCenterTop, RNSharedElementGeometryAlignCenterTop);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementAlignCenterCenter, RNSharedElementGeometryAlignCenterCenter);
+RNSE_ASSERT_GEOMETRY_ENUM(RNSharedElementAlignCenterBottom, RNSharedElementGeometryAlignCenterBottom);
+
+#undef RNSE_ASSERT_GEOMETRY_ENUM
+
 #ifdef DEBUG
 #define DebugLog(...) NSLog(__VA_ARGS__)
 #else
 #define DebugLog(...) (void)0
 #endif
 
+static RNSharedElementGeometryContentEndpoints RNSharedElementContentEndpoints(
+  CGRect startNaturalLayout,
+  BOOL hasStartNaturalLayout,
+  CGRect endNaturalLayout,
+  BOOL hasEndNaturalLayout,
+  CGSize startContainerSize,
+  CGSize endContainerSize)
+{
+  CGSize startSize = hasStartNaturalLayout
+    ? startNaturalLayout.size
+    : (hasEndNaturalLayout ? endNaturalLayout.size : startContainerSize);
+  CGSize endSize = hasEndNaturalLayout
+    ? endNaturalLayout.size
+    : (hasStartNaturalLayout ? startNaturalLayout.size : endContainerSize);
+  RNSharedElementGeometryContentEndpoints endpoints = {
+    .startSize = startSize,
+    .endSize = endSize
+  };
+  return endpoints;
+}
+
+static CGFloat RNSharedElementShadowPlaneOpacity(
+  RNSharedElementAnimation animation,
+  CGFloat position)
+{
+  if (animation == RNSharedElementAnimationFadeIn) return position;
+  if (animation == RNSharedElementAnimationFadeOut) return 1.0f - position;
+  return 1.0f;
+}
+
 @interface RNSharedElementTransition ()
 - (void)setNode:(RNSharedElementNode*)node forItemAtIndex:(NSUInteger)index;
 - (void)reloadContentRenderers;
-- (void)cancelCaptureDeadline;
-- (void)ensureCaptureDeadline;
+- (void)requestStylesAndContent;
+- (void)cancelRequestsForItemAtIndex:(NSUInteger)index;
 - (void)cancelPendingRequests;
+- (void)cancelCaptureTimer;
+- (void)cancelCaptureTracking;
+- (void)updateCaptureDeadlines;
+- (BOOL)isEndpointReadyAtIndex:(NSUInteger)endpointIndex
+                 ancestorIndex:(NSUInteger)ancestorIndex;
 @end
 
 @implementation RNSharedElementTransition
 {
   NSArray* _items;
   UIView* _outerStyleView;
+  UIView* _chromeStyleView;
   UIView* _innerClipView;
+  UIView* _borderStyleView;
   UIImageView* _primaryImageView;
   UIImageView* _secondaryImageView;
   RNSharedElementStyle* _interpolatedStyle;
   CALayer* _clipMaskLayer;
   CAShapeLayer* _outerCornerMaskLayer;
   CAShapeLayer* _innerCornerMaskLayer;
+  CAShapeLayer* _borderStrokeLayer;
   BOOL _reactFrameSet;
   BOOL _initialLayoutPassCompleted;
   int _initialVisibleAncestorIndex;
@@ -54,6 +115,11 @@
   BOOL _captureFailureEmitted;
   NSUInteger _captureDeadlineGeneration;
   NSInteger _failedTransitionId;
+  BOOL _startNodeConfigured;
+  BOOL _endNodeConfigured;
+  RNSharedElementNodeRequest* _styleRequests[4];
+  RNSharedElementNodeRequest* _contentRequests[4];
+  NSTimeInterval _captureDeadlines[4];
 }
 
 - (instancetype)initWithNodeManager:(RNSharedElementNodeManager*)nodeManager
@@ -75,21 +141,45 @@
     _initialLayoutPassCompleted = NO;
     _initialVisibleAncestorIndex = -1;
     _captureDeadlineScheduled = NO;
+    _startNodeConfigured = NO;
+    _endNodeConfigured = NO;
     _captureFailureEmitted = NO;
     _captureDeadlineGeneration = 0;
     _failedTransitionId = NSNotFound;
     self.userInteractionEnabled = NO;
+    // This view spans the transition overlay while only its renderer subviews
+    // draw pixels. Mark every container as genuinely transparent so Core
+    // Animation never treats untouched regions as opaque (black) tiles.
+    self.opaque = NO;
+    self.backgroundColor = UIColor.clearColor;
     
     _outerStyleView = [[UIImageView alloc]init];
     _outerStyleView.userInteractionEnabled = NO;
+    _outerStyleView.opaque = NO;
     _outerStyleView.frame = self.bounds;
     [self addSubview:_outerStyleView];
+
+    _chromeStyleView = [[UIImageView alloc]init];
+    _chromeStyleView.userInteractionEnabled = NO;
+    _chromeStyleView.opaque = NO;
+    _chromeStyleView.frame = _outerStyleView.bounds;
+    [_outerStyleView addSubview:_chromeStyleView];
     
     _innerClipView = [[UIImageView alloc]init];
     _innerClipView.userInteractionEnabled = NO;
+    _innerClipView.opaque = NO;
     _innerClipView.frame = self.bounds;
     _innerClipView.layer.masksToBounds = YES;
     [_outerStyleView addSubview:_innerClipView];
+
+    // The fill must remain behind endpoint pixels while the border remains in
+    // front of full-bleed pixels. Keeping a stable foreground border plane also
+    // avoids moving views or allocating layers in the progress hot path.
+    _borderStyleView = [[UIImageView alloc]init];
+    _borderStyleView.userInteractionEnabled = NO;
+    _borderStyleView.opaque = NO;
+    _borderStyleView.frame = _outerStyleView.bounds;
+    [_outerStyleView addSubview:_borderStyleView];
     
     _primaryImageView = [self createImageView];
     _secondaryImageView = [self createImageView];
@@ -101,21 +191,29 @@
     // more importantly, the offscreen compositing pass a non-nil mask forces.
     NSDictionary<NSString*, id>* disabledLayerActions = @{
       @"bounds": [NSNull null],
+      @"lineCap": [NSNull null],
+      @"lineDashPattern": [NSNull null],
+      @"lineWidth": [NSNull null],
       @"path": [NSNull null],
-      @"position": [NSNull null]
+      @"position": [NSNull null],
+      @"strokeColor": [NSNull null]
     };
     _clipMaskLayer = [[CALayer alloc] init];
     _clipMaskLayer.backgroundColor = [UIColor whiteColor].CGColor;
     _clipMaskLayer.actions = disabledLayerActions;
 
-    // Asymmetric corner masks are renderer resources, not style values. Keep
-    // one shape layer per target layer and mutate only its path during
-    // progress updates. Disabling the path action prevents Core Animation from
-    // creating an implicit animation object for each frame.
+    // Asymmetric corner masks and the exact foreground border stroke are
+    // renderer resources, not style values. Allocate each shape layer once and
+    // mutate it without implicit Core Animation actions during progress.
     _outerCornerMaskLayer = [[CAShapeLayer alloc] init];
     _outerCornerMaskLayer.actions = disabledLayerActions;
     _innerCornerMaskLayer = [[CAShapeLayer alloc] init];
     _innerCornerMaskLayer.actions = disabledLayerActions;
+    _borderStrokeLayer = [[CAShapeLayer alloc] init];
+    _borderStrokeLayer.actions = disabledLayerActions;
+    _borderStrokeLayer.fillColor = UIColor.clearColor.CGColor;
+    _borderStrokeLayer.lineJoin = kCALineJoinMiter;
+    [_borderStyleView.layer addSublayer:_borderStrokeLayer];
   }
   
   return self;
@@ -123,13 +221,13 @@
 
 - (void)removeFromSuperview
 {
-  [self cancelCaptureDeadline];
-  [self cancelPendingRequests];
+  [self cancelCaptureTracking];
   [super removeFromSuperview];
 }
 
 - (void)dealloc
 {
+  [self cancelCaptureTracking];
   for (RNSharedElementTransitionItem* item in _items) {
     item.node = nil;
   }
@@ -140,6 +238,7 @@
   UIImageView* imageView = [[UIImageView alloc]init];
   imageView.contentMode = UIViewContentModeScaleToFill;
   imageView.userInteractionEnabled = NO;
+  imageView.opaque = NO;
   imageView.frame = self.bounds;
   return imageView;
 }
@@ -168,7 +267,10 @@
 {
   RNSharedElementTransitionItem* item = [_items objectAtIndex:index];
   RNSharedElementNode* previousNode = item.node;
-  if (previousNode != node) [previousNode cancelRequests:self];
+  if (previousNode != node) {
+    [self cancelRequestsForItemAtIndex:index];
+    _captureDeadlines[index] = 0;
+  }
 
   // The item setter balances the redundant acquire when the pointer is equal,
   // so always forward the assignment before deciding whether state changed.
@@ -180,7 +282,23 @@
   [self reloadContentRenderers];
   [self updateStyle];
   [self updateNodeVisibility];
-  [self ensureCaptureDeadline];
+  [self updateCaptureDeadlines];
+}
+
+- (void)setStartNodeConfigured:(BOOL)startConfigured
+             endNodeConfigured:(BOOL)endConfigured
+{
+  if (_startNodeConfigured == startConfigured &&
+      _endNodeConfigured == endConfigured) return;
+  if (_startNodeConfigured != startConfigured) {
+    _captureDeadlines[ITEM_START] = 0;
+  }
+  if (_endNodeConfigured != endConfigured) {
+    _captureDeadlines[ITEM_END] = 0;
+  }
+  _startNodeConfigured = startConfigured;
+  _endNodeConfigured = endConfigured;
+  [self resetReadiness];
 }
 
 - (void)setNodePosition:(CGFloat)nodePosition
@@ -195,8 +313,7 @@
 - (void)setTransitionId:(NSInteger)transitionId
 {
   if (_transitionId == transitionId) return;
-  [self cancelCaptureDeadline];
-  [self cancelPendingRequests];
+  [self cancelCaptureTracking];
   if (_active) [self restoreEndpoints];
   _transitionId = transitionId;
   _failedTransitionId = NSNotFound;
@@ -210,7 +327,6 @@
     [self updateStyle];
     [self updateNodeVisibility];
     [self updateLifecycle];
-    [self ensureCaptureDeadline];
   }
 }
 
@@ -223,8 +339,7 @@
   if (_active == active) return;
   _active = active;
   if (!active) {
-    [self cancelCaptureDeadline];
-    [self cancelPendingRequests];
+    [self cancelCaptureTracking];
     [self restoreEndpoints];
     return;
   }
@@ -238,7 +353,6 @@
   [self updateStyle];
   [self updateNodeVisibility];
   [self updateLifecycle];
-  [self ensureCaptureDeadline];
 }
 
 - (void) setAnimation:(RNSharedElementAnimation)animation
@@ -271,23 +385,39 @@
 {
   RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
   RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
-  BOOL startReady = [self isItemReady:startItem];
-  BOOL endReady = [self isItemReady:endItem];
-  BOOL hasEndpoint = startItem.node != nil || endItem.node != nil;
-  BOOL allPresentEndpointsReady = hasEndpoint &&
-    (startItem.node == nil || startReady) &&
-    (endItem.node == nil || endReady);
+  BOOL startReady = [self isEndpointReadyAtIndex:ITEM_START
+                                    ancestorIndex:ITEM_START_ANCESTOR];
+  BOOL endReady = [self isEndpointReadyAtIndex:ITEM_END
+                                  ancestorIndex:ITEM_END_ANCESTOR];
+  BOOL rendererReady = startReady || (!_startNodeConfigured && endReady);
+  _outerStyleView.hidden = !_active || !rendererReady;
   for (RNSharedElementTransitionItem* item in _items) {
-    BOOL hidden = _active && allPresentEndpointsReady && [self isItemReady:item];
+    // Once source capture is immutable, keep the source leased and its clone
+    // visible while a newly-mounted destination finishes capture. Releasing
+    // both during that short gap is the source of the classic one-frame flash.
+    BOOL endpointReady = item == startItem
+      ? startReady
+      : (item == endItem && endReady);
+    BOOL hidden = _active && rendererReady && endpointReady;
     if (hidden && (_animation == RNSharedElementAnimationFadeIn) && [item.name isEqualToString:@"startNode"]) hidden = NO;
     if (hidden && (_animation == RNSharedElementAnimationFadeOut) && [item.name isEqualToString:@"endNode"]) hidden = NO;
     item.hidden = hidden;
   }
 }
 
-- (BOOL)isItemReady:(RNSharedElementTransitionItem*)item
+- (BOOL)isEndpointReadyAtIndex:(NSUInteger)endpointIndex
+                 ancestorIndex:(NSUInteger)ancestorIndex
 {
-  return item.node != nil && item.style != nil && item.content != nil;
+  RNSharedElementTransitionItem* endpoint = [_items objectAtIndex:endpointIndex];
+  RNSharedElementTransitionItem* ancestor = [_items objectAtIndex:ancestorIndex];
+  BOOL configured = endpointIndex == ITEM_START
+    ? _startNodeConfigured
+    : _endNodeConfigured;
+  return configured &&
+    endpoint.node != nil &&
+    endpoint.style != nil &&
+    endpoint.content != nil &&
+    (ancestor.node == nil || ancestor.style != nil);
 }
 
 - (void)resetReadiness
@@ -300,13 +430,18 @@
 - (void)updateLifecycle
 {
   if (!_active || !_initialLayoutPassCompleted) {
-    [self cancelCaptureDeadline];
+    [self cancelCaptureTimer];
     return;
   }
-  RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
-  RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
-  BOOL startReady = [self isItemReady:startItem];
-  BOOL endReady = [self isItemReady:endItem];
+  BOOL startReady = [self isEndpointReadyAtIndex:ITEM_START
+                                    ancestorIndex:ITEM_START_ANCESTOR];
+  BOOL endReady = [self isEndpointReadyAtIndex:ITEM_END
+                                  ancestorIndex:ITEM_END_ANCESTOR];
+  BOOL startPresent = _startNodeConfigured;
+  BOOL endPresent = _endNodeConfigured;
+  BOOL endpointsReady = (startPresent || endPresent) &&
+    (!startPresent || startReady) &&
+    (!endPresent || endReady);
 
   if (startReady && !_startReadyEmitted) {
     _startReadyEmitted = YES;
@@ -316,49 +451,89 @@
     _endReadyEmitted = YES;
     if (_onLifecycle) _onLifecycle(@"end-ready", @"");
   }
-  if (startReady && endReady && !_readyEmitted) {
+  if (endpointsReady && !_readyEmitted) {
     _readyEmitted = YES;
     if (_onLifecycle) _onLifecycle(@"ready", @"");
   }
-  [self ensureCaptureDeadline];
+  [self updateCaptureDeadlines];
+}
+
+- (void)cancelRequestsForItemAtIndex:(NSUInteger)index
+{
+  RNSharedElementTransitionItem* item = [_items objectAtIndex:index];
+  [item.node cancelRequest:_styleRequests[index]];
+  [item.node cancelRequest:_contentRequests[index]];
+  _styleRequests[index] = nil;
+  _contentRequests[index] = nil;
 }
 
 - (void)cancelPendingRequests
 {
-  for (RNSharedElementTransitionItem* item in _items) {
-    [item.node cancelRequests:self];
+  for (NSUInteger index = 0; index < _items.count; index++) {
+    [self cancelRequestsForItemAtIndex:index];
   }
 }
 
-- (void)cancelCaptureDeadline
+- (void)cancelCaptureTimer
 {
   _captureDeadlineScheduled = NO;
   _captureDeadlineGeneration++;
 }
 
-- (void)ensureCaptureDeadline
+- (void)cancelCaptureTracking
 {
-  if (!_active || !_initialLayoutPassCompleted || _captureFailureEmitted) {
-    [self cancelCaptureDeadline];
-    return;
+  [self cancelCaptureTimer];
+  [self cancelPendingRequests];
+  for (NSUInteger index = 0; index < _items.count; index++) {
+    _captureDeadlines[index] = 0;
+  }
+}
+
+- (void)updateCaptureDeadlines
+{
+  [self cancelCaptureTimer];
+  if (!_active || !_initialLayoutPassCompleted || _captureFailureEmitted) return;
+
+  NSTimeInterval now = CACurrentMediaTime();
+  NSTimeInterval earliestDeadline = DBL_MAX;
+  const NSUInteger endpointIndexes[] = { ITEM_START, ITEM_END };
+  const NSUInteger ancestorIndexes[] = { ITEM_START_ANCESTOR, ITEM_END_ANCESTOR };
+  const BOOL configured[] = { _startNodeConfigured, _endNodeConfigured };
+
+  for (NSUInteger endpoint = 0; endpoint < 2; endpoint++) {
+    NSUInteger itemIndex = endpointIndexes[endpoint];
+    if (!configured[endpoint] ||
+        [self isEndpointReadyAtIndex:itemIndex
+                       ancestorIndex:ancestorIndexes[endpoint]]) {
+      _captureDeadlines[itemIndex] = 0;
+      continue;
+    }
+
+    if (_captureDeadlines[itemIndex] == 0) {
+      _captureDeadlines[itemIndex] = now + RNSE_CAPTURE_TIMEOUT_SECONDS;
+    }
+    if (_captureDeadlines[itemIndex] <= now) {
+      NSString* reason = endpoint == 0
+        ? @"start-capture-timeout"
+        : @"end-capture-timeout";
+      _captureFailureEmitted = YES;
+      _failedTransitionId = _transitionId;
+      if (_onLifecycle) _onLifecycle(@"capture-failed", reason);
+      self.active = NO;
+      return;
+    }
+    earliestDeadline = MIN(earliestDeadline, _captureDeadlines[itemIndex]);
   }
 
-  RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
-  RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
-  BOOL startPending = startItem.node != nil && ![self isItemReady:startItem];
-  BOOL endPending = endItem.node != nil && ![self isItemReady:endItem];
-  if (!startPending && !endPending) {
-    [self cancelCaptureDeadline];
-    return;
-  }
-  if (_captureDeadlineScheduled) return;
+  if (earliestDeadline == DBL_MAX) return;
 
   _captureDeadlineScheduled = YES;
   NSUInteger generation = ++_captureDeadlineGeneration;
+  NSTimeInterval delay = MAX(0.001, earliestDeadline - now);
   __weak RNSharedElementTransition* weakSelf = self;
   dispatch_after(
     dispatch_time(DISPATCH_TIME_NOW,
-                  (int64_t)(RNSE_CAPTURE_TIMEOUT_SECONDS * NSEC_PER_SEC)),
+                  (int64_t)(delay * NSEC_PER_SEC)),
     dispatch_get_main_queue(),
     ^{
       RNSharedElementTransition* strongSelf = weakSelf;
@@ -368,27 +543,7 @@
           !strongSelf->_active) return;
 
       strongSelf->_captureDeadlineScheduled = NO;
-      RNSharedElementTransitionItem* currentStart =
-        [strongSelf->_items objectAtIndex:ITEM_START];
-      RNSharedElementTransitionItem* currentEnd =
-        [strongSelf->_items objectAtIndex:ITEM_END];
-      BOOL currentStartPending = currentStart.node != nil &&
-        ![strongSelf isItemReady:currentStart];
-      BOOL currentEndPending = currentEnd.node != nil &&
-        ![strongSelf isItemReady:currentEnd];
-      if (!currentStartPending && !currentEndPending) return;
-
-      NSString* reason = currentStartPending && currentEndPending
-        ? @"start-and-end-capture-timeout"
-        : (currentStartPending
-            ? @"start-capture-timeout"
-            : @"end-capture-timeout");
-      strongSelf->_captureFailureEmitted = YES;
-      strongSelf->_failedTransitionId = strongSelf->_transitionId;
-      if (strongSelf->_onLifecycle) {
-        strongSelf->_onLifecycle(@"capture-failed", reason);
-      }
-      strongSelf.active = NO;
+      [strongSelf updateCaptureDeadlines];
     });
 }
 
@@ -405,33 +560,41 @@
 
 - (void) hostDidFinalizeProps
 {
-  if (!_active) return;
-  for (RNSharedElementTransitionItem* item in _items) {
-    if (_initialLayoutPassCompleted && item.needsLayout) {
+  [self requestStylesAndContent];
+  [self updateNodeVisibility];
+  [self updateLifecycle];
+}
+
+- (void)requestStylesAndContent
+{
+  if (!_active || !_initialLayoutPassCompleted) return;
+  for (NSUInteger index = 0; index < _items.count; index++) {
+    RNSharedElementTransitionItem* item = [_items objectAtIndex:index];
+    if (item.needsLayout) {
       item.needsLayout = NO;
-      [item.node requestStyle:self];
+      RNSharedElementNode* requestedNode = item.node;
+      RNSharedElementNodeRequest* request =
+        [requestedNode requestStyle:self token:item];
+      if (item.style == nil && item.node == requestedNode) {
+        _styleRequests[index] = request;
+      }
     }
     // Nodes can be assigned AFTER the one-time initial-layout content fetch in
     // -hostBoundsDidChange: (under Fabric the source view often mounts a frame
     // later than the transition, so the node resolves on a subsequent
     // updateProps). Without this, late nodes get their style but never their
     // content, and the flying clone renders blank. Mirror the initial-pass block.
-    if (_initialLayoutPassCompleted && item.needsContent) {
+    if (item.needsContent) {
       item.needsContent = NO;
-      [item.node requestContent:self];
+      RNSharedElementNode* requestedNode = item.node;
+      RNSharedElementNodeRequest* request =
+        [requestedNode requestContent:self token:item];
+      if (item.content == nil && item.node == requestedNode) {
+        _contentRequests[index] = request;
+      }
     }
   }
-  [self updateNodeVisibility];
-  [self updateLifecycle];
-  [self ensureCaptureDeadline];
 }
-
-#ifndef RCT_NEW_ARCH_ENABLED
-- (void) didSetProps:(NSArray<NSString *> *)changedProps
-{
-  [self hostDidFinalizeProps];
-}
-#endif
 
 - (void)updateViewWithImage:(UIImageView*)view image:(UIImage *)image
 {
@@ -469,10 +632,16 @@
   RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
   RNSharedElementContent* startContent = startItem.content;
   RNSharedElementContent* endContent = endItem.content;
+  // MOVE preserves semantic START identity, but an intentionally absent START
+  // route is still valid. In that one-sided case END owns the sole pixel plane.
+  RNSharedElementContent* primaryContent =
+    (_animation == RNSharedElementAnimationMove && startContent == nil)
+      ? endContent
+      : startContent;
 
-  if ((startContent.type == RNSharedElementContentTypeSnapshotImage) ||
-      (startContent.type == RNSharedElementContentTypeRawImage)) {
-    [self updateViewWithImage:_primaryImageView image:(UIImage*)startContent.data];
+  if ((primaryContent.type == RNSharedElementContentTypeSnapshotImage) ||
+      (primaryContent.type == RNSharedElementContentTypeRawImage)) {
+    [self updateViewWithImage:_primaryImageView image:(UIImage*)primaryContent.data];
   }
 
   // MOVE has semantic identity: it renders START content for the full flight.
@@ -484,17 +653,18 @@
   }
 }
 
-- (void) didLoadContent:(RNSharedElementContent*)content node:(id)node
+- (void)didLoadContent:(RNSharedElementContent*)content
+                  node:(RNSharedElementNode*)node
+               request:(RNSharedElementNodeRequest*)request
 {
   // NSLog(@"didLoadContent: %@", content);
-  BOOL matched = NO;
-  for (RNSharedElementTransitionItem* item in _items) {
-    if (!item.isAncestor && item.node == node) {
-      item.content = content;
-      matched = YES;
-    }
-  }
-  if (!matched) return;
+  RNSharedElementTransitionItem* item = request.token;
+  NSUInteger index = [_items indexOfObjectIdenticalTo:item];
+  if (index == NSNotFound || item.isAncestor || item.node != node) return;
+  RNSharedElementNodeRequest* pendingRequest = _contentRequests[index];
+  if (pendingRequest != nil && pendingRequest != request) return;
+  if (pendingRequest == request) _contentRequests[index] = nil;
+  item.content = content;
 
   [self reloadContentRenderers];
   [self updateStyle];
@@ -502,17 +672,18 @@
   [self updateLifecycle];
 }
 
-- (void) didLoadStyle:(RNSharedElementStyle *)style node:(RNSharedElementNode*)node
+- (void)didLoadStyle:(RNSharedElementStyle*)style
+                node:(RNSharedElementNode*)node
+             request:(RNSharedElementNodeRequest*)request
 {
   // NSLog(@"didLoadStyle: %@", NSStringFromCGRect(style.layout));
-  BOOL matched = NO;
-  for (RNSharedElementTransitionItem* item in _items) {
-    if (item.node == node) {
-      item.style = style;
-      matched = YES;
-    }
-  }
-  if (!matched) return;
+  RNSharedElementTransitionItem* item = request.token;
+  NSUInteger index = [_items indexOfObjectIdenticalTo:item];
+  if (index == NSNotFound || item.node != node) return;
+  RNSharedElementNodeRequest* pendingRequest = _styleRequests[index];
+  if (pendingRequest != nil && pendingRequest != request) return;
+  if (pendingRequest == request) _styleRequests[index] = nil;
+  item.style = style;
 
   [self updateStyle];
   [self updateNodeVisibility];
@@ -640,25 +811,58 @@
   return clipInsets;
 }
 
-- (void)applyStyle:(RNSharedElementStyle*)style
-              view:(UIView*)view
-   suppressChrome:(BOOL)suppressChrome
-   cornerMaskLayer:(CAShapeLayer*)cornerMaskLayer
+- (void)applyShadowStyle:(RNSharedElementStyle*)style
+                    view:(UIView*)view
+                 opacity:(CGFloat)opacity
 {
   CALayer *layer = view.layer;
-  
-  layer.opacity = style.opacity;
-  layer.backgroundColor = suppressChrome ? UIColor.clearColor.CGColor : style.backgroundColor.CGColor;
-  layer.borderWidth = suppressChrome ? 0.0f : style.borderWidth;
-  layer.borderColor = suppressChrome ? UIColor.clearColor.CGColor : style.borderColor.CGColor;
-  layer.shadowOpacity = style.shadowOpacity;
+
+  layer.opacity = 1.0f;
+  layer.backgroundColor = UIColor.clearColor.CGColor;
+  layer.borderWidth = 0.0f;
+  layer.borderColor = UIColor.clearColor.CGColor;
+  layer.cornerRadius = 0.0f;
+  layer.mask = nil;
+  layer.shadowOpacity = style.shadowOpacity * style.opacity * opacity;
   layer.shadowRadius = style.shadowRadius;
   layer.shadowOffset = style.shadowOffset;
   layer.shadowColor = style.shadowColor.CGColor;
   [style.cornerRadii updateShadowPathForLayer:layer bounds:view.bounds];
-  [style.cornerRadii updateClipMaskForLayer:layer
-                                     bounds:view.bounds
-                                 shapeLayer:cornerMaskLayer];
+}
+
+- (void)applyChromeStyle:(RNSharedElementStyle*)style
+              background:(UIView*)backgroundView
+                  border:(UIView*)borderView
+                 opacity:(CGFloat)opacity
+    backgroundMaskLayer:(CAShapeLayer*)backgroundMaskLayer
+       borderStrokeLayer:(CAShapeLayer*)borderStrokeLayer
+{
+  CGFloat planeOpacity = style.opacity * opacity;
+  CALayer *backgroundLayer = backgroundView.layer;
+  backgroundLayer.opacity = planeOpacity;
+  backgroundLayer.backgroundColor = style.backgroundColor.CGColor;
+  backgroundLayer.borderWidth = 0.0f;
+  backgroundLayer.borderColor = UIColor.clearColor.CGColor;
+  backgroundLayer.shadowOpacity = 0.0f;
+  backgroundLayer.shadowPath = nil;
+  [style.cornerRadii updateClipMaskForLayer:backgroundLayer
+                                     bounds:backgroundView.bounds
+                                 shapeLayer:backgroundMaskLayer];
+
+  CALayer *borderLayer = borderView.layer;
+  borderLayer.opacity = planeOpacity;
+  borderLayer.backgroundColor = UIColor.clearColor.CGColor;
+  borderLayer.borderWidth = 0.0f;
+  borderLayer.borderColor = UIColor.clearColor.CGColor;
+  borderLayer.shadowOpacity = 0.0f;
+  borderLayer.shadowPath = nil;
+  borderLayer.mask = nil;
+  borderStrokeLayer.frame = borderView.bounds;
+  [style.cornerRadii updateBorderStrokeForLayer:borderStrokeLayer
+                                           bounds:borderStrokeLayer.bounds
+                                            width:style.borderWidth
+                                            color:style.borderColor
+                                            style:style.borderStyle];
 }
 
 - (void) fireMeasureEvent:(RNSharedElementTransitionItem*) item layout:(CGRect)layout visibleLayout:(CGRect)visibleLayout contentLayout:(CGRect)contentLayout
@@ -703,6 +907,8 @@
   RNSharedElementTransitionItem* endAncestor = [_items objectAtIndex:ITEM_END_ANCESTOR];
   RNSharedElementStyle* startStyle = startItem.style;
   RNSharedElementStyle* endStyle = endItem.style;
+  RNSharedElementContent* startContent = startItem.content;
+  RNSharedElementContent* endContent = endItem.content;
   
   // Determine starting scene that is currently visible to the user
   if (_initialVisibleAncestorIndex < 0) {
@@ -723,40 +929,68 @@
   BOOL startCompensate = _initialVisibleAncestorIndex == 1;
   CGRect startLayout = startStyle ? [self normalizeLayout:startStyle.layout compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
   CGRect startVisibleLayout = startStyle ? [self normalizeLayout:[startItem visibleLayoutForAncestor:startAncestor] compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
-  CGRect startContentLayout = startStyle ? [self normalizeLayout:[startItem contentLayoutForContent:startItem.content] compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
+  CGRect startContentAtStartLayout = (startStyle && startContent) ? [self normalizeLayout:[startItem contentLayoutForContent:startContent] compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
+  CGRect endContentAtStartLayout = (startStyle && endContent) ? [self normalizeLayout:[startItem contentLayoutForContent:endContent] compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
+  CGRect startContentLayout = startContentAtStartLayout;
   UIEdgeInsets startClipInsets = [self getClipInsets:startLayout visibleLayout:startVisibleLayout];
   
   // Get end layout
   BOOL endCompensate = _initialVisibleAncestorIndex == 0;
   CGRect endLayout = endStyle ? [self normalizeLayout:endStyle.layout compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
   CGRect endVisibleLayout = endStyle ? [self normalizeLayout:[endItem visibleLayoutForAncestor:endAncestor] compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
-  CGRect endContentLayout = endStyle ?  [self normalizeLayout:[endItem contentLayoutForContent:(endItem.content ? endItem.content : startItem.content)] compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
+  CGRect startContentAtEndLayout = (endStyle && startContent) ? [self normalizeLayout:[endItem contentLayoutForContent:startContent] compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
+  CGRect endContentAtEndLayout = (endStyle && endContent) ? [self normalizeLayout:[endItem contentLayoutForContent:endContent] compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
+  CGRect endContentLayout = endContentAtEndLayout;
   UIEdgeInsets endClipInsets = [self getClipInsets:endLayout visibleLayout:endVisibleLayout];
-  
-  // Get interpolated style & layout
-  RNSharedElementStyle* interpolatedStyle;
-  CGRect interpolatedLayout;
-  CGRect interpolatedContentLayout;
-  UIEdgeInsets interpolatedClipInsets;
+
   if (!startStyle && !endStyle) return;
+  CGRect effectiveStartLayout = startStyle ? startLayout : endLayout;
+  CGRect effectiveEndLayout = endStyle ? endLayout : startLayout;
+  RNSharedElementGeometryContentEndpoints startContentEndpoints =
+    RNSharedElementContentEndpoints(
+      startContentAtStartLayout,
+      startStyle != nil && startContent != nil,
+      startContentAtEndLayout,
+      endStyle != nil && startContent != nil,
+      effectiveStartLayout.size,
+      effectiveEndLayout.size
+    );
+  RNSharedElementGeometryContentEndpoints endContentEndpoints =
+    RNSharedElementContentEndpoints(
+      endContentAtStartLayout,
+      startStyle != nil && endContent != nil,
+      endContentAtEndLayout,
+      endStyle != nil && endContent != nil,
+      effectiveStartLayout.size,
+      effectiveEndLayout.size
+    );
+  RNSharedElementGeometryFrame geometryFrame = RNSharedElementGeometryEvaluate(
+    effectiveStartLayout,
+    effectiveEndLayout,
+    startContentEndpoints,
+    endContentEndpoints,
+    _nodePosition,
+    (RNSharedElementGeometryResize)_resize,
+    (RNSharedElementGeometryAlign)_align
+  );
+
+  // Get interpolated style. Container and both content-plane frames are owned
+  // by the pure evaluator above for every animation type.
+  RNSharedElementStyle* interpolatedStyle;
+  CGRect interpolatedLayout = geometryFrame.container;
+  UIEdgeInsets interpolatedClipInsets;
   if (startStyle && endStyle) {
     interpolatedStyle = [RNSharedElementStyle getInterpolatedStyleInto:_interpolatedStyle
                                                                  style1:startStyle
                                                                  style2:endStyle
                                                                position:_nodePosition];
-    interpolatedLayout = [self getInterpolatedLayout:startLayout layout2:endLayout position:_nodePosition];
     interpolatedClipInsets = [self getInterpolatedClipInsets:interpolatedLayout startClipInsets:startClipInsets startVisibleLayout:startVisibleLayout endClipInsets:endClipInsets endVisibleLayout:endVisibleLayout];
-    interpolatedContentLayout = [self getInterpolatedLayout:startContentLayout layout2:endContentLayout position:_nodePosition];
   } else if (startStyle) {
     interpolatedStyle = startStyle;
-    interpolatedLayout = startLayout;
     interpolatedClipInsets = startClipInsets;
-    interpolatedContentLayout = startContentLayout;
   } else {
     interpolatedStyle = endStyle;
-    interpolatedLayout = endLayout;
     interpolatedClipInsets = endClipInsets;
-    interpolatedContentLayout = endContentLayout;
   }
   
   // Update frame
@@ -792,140 +1026,86 @@
     self.layer.mask = nil;
   }
   
-  // Update outer style view. This view has all styles such as border-color,
-  // background color, and shadow. Because of the shadow, the view itsself
-  // does not mask its bounds, otherwise the shadow isn't visible.
+  // Render the surface as independent planes. Shadow is always drawn once.
+  // Background/border chrome is also drawn once, but its weight depends on
+  // whether an endpoint snapshot already contains that endpoint's chrome.
+  // Captured pixels sit between the fill and foreground-border planes. Keeping
+  // these planes separate prevents double-composited chrome during a fade.
   _outerStyleView.frame = interpolatedLayout;
-  BOOL contentIncludesChrome = _animation == RNSharedElementAnimationMove
-    ? startItem.content.includesChrome
-    : (startItem.content.includesChrome || endItem.content.includesChrome);
-  [self applyStyle:interpolatedStyle
-              view:_outerStyleView
-   suppressChrome:contentIncludesChrome
-   cornerMaskLayer:_outerCornerMaskLayer];
+  [self applyShadowStyle:interpolatedStyle
+                    view:_outerStyleView
+                 opacity:RNSharedElementShadowPlaneOpacity(
+                   _animation,
+                   _nodePosition
+                 )];
+
+  BOOL moveUsesEndContent =
+    _animation == RNSharedElementAnimationMove && startContent == nil;
+  RNSharedElementContent* primaryContent = moveUsesEndContent
+    ? endContent
+    : startContent;
+  BOOL startIncludesChrome = startContent.includesChrome;
+  BOOL endIncludesChrome = endContent.includesChrome;
+  CGFloat chromeOpacity = 1.0f;
+  switch (_animation) {
+    case RNSharedElementAnimationMove:
+      chromeOpacity = primaryContent.includesChrome ? 0.0f : 1.0f;
+      break;
+    case RNSharedElementAnimationFadeIn:
+      chromeOpacity = endIncludesChrome ? 0.0f : _nodePosition;
+      break;
+    case RNSharedElementAnimationFadeOut:
+      chromeOpacity = startIncludesChrome ? 0.0f : (1.0f - _nodePosition);
+      break;
+    case RNSharedElementAnimationFade:
+      if (startIncludesChrome && endIncludesChrome) {
+        chromeOpacity = 0.0f;
+      } else if (startIncludesChrome) {
+        chromeOpacity = _nodePosition;
+      } else if (endIncludesChrome) {
+        chromeOpacity = 1.0f - _nodePosition;
+      }
+      break;
+  }
+
+  CGRect planeFrame = _outerStyleView.bounds;
+  _chromeStyleView.frame = planeFrame;
+  _borderStyleView.frame = planeFrame;
+  [self applyChromeStyle:interpolatedStyle
+              background:_chromeStyleView
+                  border:_borderStyleView
+                 opacity:chromeOpacity
+     backgroundMaskLayer:_outerCornerMaskLayer
+        borderStrokeLayer:_borderStrokeLayer];
   
   // Update inner clip view. This view holds the image/content views
   // inside and clips their content.
-  CGRect innerClipFrame = interpolatedLayout;
-  innerClipFrame.origin.x = 0;
-  innerClipFrame.origin.y = 0;
-  _innerClipView.frame = innerClipFrame;
+  _innerClipView.frame = planeFrame;
+  _innerClipView.layer.opacity = interpolatedStyle.opacity;
   [interpolatedStyle.cornerRadii updateClipMaskForLayer:_innerClipView.layer
                                                  bounds:_innerClipView.bounds
                                              shapeLayer:_innerCornerMaskLayer];
-  _innerClipView.layer.masksToBounds = _resize != RNSharedElementResizeNone;
+  _innerClipView.layer.masksToBounds = geometryFrame.clipsContent;
   
-  // Update content
-  UIView* contentView1 = (startItem.content && startItem.content.type == RNSharedElementContentTypeSnapshotView) ? startItem.content.data : _primaryImageView;
+  // Geometry is shared by all animation modes. MOVE chooses one immutable
+  // semantic pixel plane; fades render both planes using the same evaluated
+  // resize/alignment policy.
+  UIView* contentView1 = (primaryContent.type == RNSharedElementContentTypeSnapshotView)
+    ? primaryContent.data
+    : _primaryImageView;
   if (contentView1.superview != _innerClipView) [_innerClipView addSubview:contentView1];
   if (_animation == RNSharedElementAnimationMove) {
-
-    // In case of move, we correctly calculate the content-frame
-    // and interpolate between the start- and end-state, assuming
-    // that the start- and end-content (image) has the same aspect-ratio
-    CGRect contentFrame = interpolatedContentLayout;
-    contentFrame.origin.x -= interpolatedLayout.origin.x;
-    contentFrame.origin.y -= interpolatedLayout.origin.y;
-    contentView1.frame = contentFrame;
+    contentView1.frame = moveUsesEndContent
+      ? geometryFrame.endContent
+      : geometryFrame.startContent;
     contentView1.layer.opacity = 1.0f;
-  }
-  else {
-    // Update content-view 2
-    UIView* contentView2 = (endItem.content && endItem.content.type == RNSharedElementContentTypeSnapshotView) ? endItem.content.data : _secondaryImageView;
+  } else {
+    UIView* contentView2 = (endContent.type == RNSharedElementContentTypeSnapshotView)
+      ? endContent.data
+      : _secondaryImageView;
     if (contentView2.superview != _innerClipView) [_innerClipView addSubview:contentView2];
-    
-    // In all other cases, animate and interpolate both the start- and
-    // end views to look like each other
-    CGRect startContentLayout2 = startStyle ? [RNSharedElementContent layoutForRect:endStyle ? endContentLayout : startContentLayout content:startItem.content contentMode:startStyle.contentMode reverse:YES] : CGRectZero;
-    CGRect endContentLayout1 = endStyle ? [RNSharedElementContent layoutForRect:startStyle ? startContentLayout : endContentLayout content:endItem.content contentMode:endStyle.contentMode reverse:YES] : CGRectZero;
-    
-    // Calculate interpolated layout
-    CGRect startInterpolatedContentLayout = [self getInterpolatedLayout:startContentLayout layout2:startContentLayout2 position:_nodePosition];
-    CGRect endInterpolatedContentLayout = [self getInterpolatedLayout:endContentLayout1 layout2:endContentLayout position:_nodePosition];
-    
-    // Calculate new size
-    switch (_resize) {
-      case RNSharedElementResizeAuto:
-        // Nothing to do
-        break;
-      case RNSharedElementResizeStretch:
-        // Stretch the content to fully fill the interpolated frame (distorting
-        // aspect-ratio as needed). Without this, 'stretch' silently behaved
-        // identically to 'auto'.
-        startInterpolatedContentLayout.size = interpolatedLayout.size;
-        endInterpolatedContentLayout.size = interpolatedLayout.size;
-        break;
-      case RNSharedElementResizeClip:
-      case RNSharedElementResizeNone:
-        startInterpolatedContentLayout.size = startContentLayout.size;
-        endInterpolatedContentLayout.size = endContentLayout.size;
-        break;
-    }
-    
-    // Calculate new origin
-    switch (_align) {
-      case RNSharedElementAlignLeftTop:
-        startInterpolatedContentLayout.origin.x = 0;
-        startInterpolatedContentLayout.origin.y = 0;
-        endInterpolatedContentLayout.origin.x = 0;
-        endInterpolatedContentLayout.origin.y = 0;
-        break;
-      case RNSharedElementAlignLeftCenter:
-        startInterpolatedContentLayout.origin.x = 0;
-        startInterpolatedContentLayout.origin.y = (interpolatedLayout.size.height - startInterpolatedContentLayout.size.height) / 2;
-        endInterpolatedContentLayout.origin.x = 0;
-        endInterpolatedContentLayout.origin.y = (interpolatedLayout.size.height - endInterpolatedContentLayout.size.height) / 2;
-        break;
-      case RNSharedElementAlignLeftBottom:
-        startInterpolatedContentLayout.origin.x = 0;
-        startInterpolatedContentLayout.origin.y = interpolatedLayout.size.height - startInterpolatedContentLayout.size.height;
-        endInterpolatedContentLayout.origin.x = 0;
-        endInterpolatedContentLayout.origin.y = interpolatedLayout.size.height - endInterpolatedContentLayout.size.height;
-        break;
-      case RNSharedElementAlignRightTop:
-        startInterpolatedContentLayout.origin.x = interpolatedLayout.size.width - startInterpolatedContentLayout.size.width;
-        startInterpolatedContentLayout.origin.y = 0;
-        endInterpolatedContentLayout.origin.x = interpolatedLayout.size.width - endInterpolatedContentLayout.size.width;
-        endInterpolatedContentLayout.origin.y = 0;
-        break;
-      case RNSharedElementAlignRightCenter:
-        startInterpolatedContentLayout.origin.x = interpolatedLayout.size.width - startInterpolatedContentLayout.size.width;
-        startInterpolatedContentLayout.origin.y = (interpolatedLayout.size.height - startInterpolatedContentLayout.size.height) / 2;
-        endInterpolatedContentLayout.origin.x = interpolatedLayout.size.width - endInterpolatedContentLayout.size.width;
-        endInterpolatedContentLayout.origin.y = (interpolatedLayout.size.height - endInterpolatedContentLayout.size.height) / 2;
-        break;
-      case RNSharedElementAlignRightBottom:
-        startInterpolatedContentLayout.origin.x = interpolatedLayout.size.width - startInterpolatedContentLayout.size.width;
-        startInterpolatedContentLayout.origin.y = interpolatedLayout.size.height - startInterpolatedContentLayout.size.height;
-        endInterpolatedContentLayout.origin.x = interpolatedLayout.size.width - endInterpolatedContentLayout.size.width;
-        endInterpolatedContentLayout.origin.y = interpolatedLayout.size.height - endInterpolatedContentLayout.size.height;
-        break;
-      case RNSharedElementAlignCenterTop:
-        startInterpolatedContentLayout.origin.x = (interpolatedLayout.size.width - startInterpolatedContentLayout.size.width) / 2;
-        startInterpolatedContentLayout.origin.y = 0;
-        endInterpolatedContentLayout.origin.x = (interpolatedLayout.size.width - endInterpolatedContentLayout.size.width) / 2;
-        endInterpolatedContentLayout.origin.y = 0;
-        break;
-      case RNSharedElementAlignAuto:
-      case RNSharedElementAlignCenterCenter:
-        startInterpolatedContentLayout.origin.x = (interpolatedLayout.size.width - startInterpolatedContentLayout.size.width) / 2;
-        startInterpolatedContentLayout.origin.y = (interpolatedLayout.size.height - startInterpolatedContentLayout.size.height) / 2;
-        endInterpolatedContentLayout.origin.x = (interpolatedLayout.size.width - endInterpolatedContentLayout.size.width) / 2;
-        endInterpolatedContentLayout.origin.y = (interpolatedLayout.size.height - endInterpolatedContentLayout.size.height) / 2;
-        break;
-      case RNSharedElementAlignCenterBottom:
-        startInterpolatedContentLayout.origin.x = (interpolatedLayout.size.width - startInterpolatedContentLayout.size.width) / 2;
-        startInterpolatedContentLayout.origin.y = interpolatedLayout.size.height - startInterpolatedContentLayout.size.height;
-        endInterpolatedContentLayout.origin.x = (interpolatedLayout.size.width - endInterpolatedContentLayout.size.width) / 2;
-        endInterpolatedContentLayout.origin.y = interpolatedLayout.size.height - endInterpolatedContentLayout.size.height;
-        break;
-    }
-    
-    // Update start node
-    contentView1.frame = startInterpolatedContentLayout;
-    
-    // Update end node
-    contentView2.frame = endInterpolatedContentLayout;
+    contentView1.frame = geometryFrame.startContent;
+    contentView2.frame = geometryFrame.endContent;
     
     // Fade
     if (_animation == RNSharedElementAnimationFadeIn) {
@@ -948,14 +1128,19 @@
       // sizes can differ, so fall back to the complementary fade to avoid the
       // larger lower layer poking past the top.
       CGFloat crossFade = _nodePosition;
-      BOOL convergingSizes = (_resize == RNSharedElementResizeAuto) || (_resize == RNSharedElementResizeStretch);
-      // The keep-bottom-opaque dissolve is only correct for fully-opaque raster
-      // content (photos). Snapshot bitmaps carry alpha (their container styles
-      // are stripped and drawn by the style layer instead), where an opaque
-      // bottom layer would double-expose glyphs through the fading top — use
-      // the complementary fade for those.
-      BOOL opaqueContent = (startItem.content && startItem.content.type == RNSharedElementContentTypeRawImage);
-      contentView1.layer.opacity = (convergingSizes && opaqueContent) ? 1.0f : (1.0f - crossFade);
+      // The lower plane may remain opaque only when both rasters cover the
+      // same region. Different-aspect AUTO content must use complementary
+      // alpha or the source can poke through at the destination.
+      BOOL canKeepBottomOpaque = RNSharedElementGeometryCanKeepBottomOpaque(
+        (RNSharedElementGeometryResize)_resize,
+        startContent.isOpaque,
+        endContent.isOpaque,
+        geometryFrame.startContent,
+        geometryFrame.endContent
+      );
+      contentView1.layer.opacity = canKeepBottomOpaque
+        ? 1.0f
+        : (1.0f - crossFade);
       contentView2.layer.opacity = crossFade;
     }
   }
@@ -992,23 +1177,11 @@
     //NSLog(@"hostBoundsDidChange: %@", NSStringFromCGRect(bounds));
     _reactFrameSet = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (self->_active) {
-        for (RNSharedElementTransitionItem* item in self->_items) {
-          if (item.needsLayout) {
-            item.needsLayout = NO;
-            [item.node requestStyle:self];
-          }
-          if (item.needsContent) {
-            item.needsContent = NO;
-            [item.node requestContent:self];
-          }
-        }
-      }
       self->_initialLayoutPassCompleted = YES;
+      [self requestStylesAndContent];
       [self updateStyle];
       [self updateNodeVisibility];
       [self updateLifecycle];
-      [self ensureCaptureDeadline];
     });
   }
 
@@ -1018,12 +1191,5 @@
   [self updateNodeVisibility];
   [self updateLifecycle];
 }
-
-#ifndef RCT_NEW_ARCH_ENABLED
-- (void) reactSetFrame:(CGRect)frame
-{
-  [self hostBoundsDidChange:frame];
-}
-#endif
 
 @end

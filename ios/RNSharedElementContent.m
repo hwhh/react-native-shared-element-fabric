@@ -10,6 +10,21 @@
   // nop
 }
 
++ (BOOL)isOpaqueImage:(id)data
+{
+  if (![data isKindOfClass:[UIImage class]]) return NO;
+  CGImageRef image = ((UIImage *)data).CGImage;
+  if (image == nil) return NO;
+  switch (CGImageGetAlphaInfo(image)) {
+    case kCGImageAlphaNone:
+    case kCGImageAlphaNoneSkipFirst:
+    case kCGImageAlphaNoneSkipLast:
+      return YES;
+    default:
+      return NO;
+  }
+}
+
 - (instancetype)initWithData:(id) data type:(RNSharedElementContentType)type insets:(UIEdgeInsets)insets
 {
   return [self initWithData:data type:type insets:insets includesChrome:NO];
@@ -20,10 +35,24 @@
                       insets:(UIEdgeInsets)insets
               includesChrome:(BOOL)includesChrome
 {
+  return [self initWithData:data
+                       type:type
+                     insets:insets
+             includesChrome:includesChrome
+                     opaque:NO];
+}
+
+- (instancetype)initWithData:(id)data
+                        type:(RNSharedElementContentType)type
+                      insets:(UIEdgeInsets)insets
+              includesChrome:(BOOL)includesChrome
+                      opaque:(BOOL)opaque
+{
   _data = data;
   _type = type;
   _insets = insets;
   _includesChrome = includesChrome;
+  _opaque = opaque || [RNSharedElementContent isOpaqueImage:data];
   return self;
 }
 

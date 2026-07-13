@@ -6,10 +6,10 @@ Native shared element transition _"primitives"_ for react-native 💫
 > [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element)
 > targeting **Expo SDK 57 / React Native 0.86**. The native primitive preserves
 > the upstream animation, resize, alignment, clipping, and measurement API. The
-> Fabric port is being qualified on both iOS and Android; see the verification
-> commands below for the executable package contract.
+> supported package boundary is Fabric on iOS and Android; see the
+> verification commands below for the executable contract.
 
-This library in itself is not a Navigation- or Router library. Instead, it provides a set of comprehensive full native building blocks for performing shared element transitions in Router- or Transition libraries. If you are looking for the React Navigation binding, use the companion package [`react-navigation-shared-element`](../rnav-shared-element).
+This library in itself is not a Navigation- or Router library. Instead, it provides a set of comprehensive full native building blocks for performing shared element transitions in Router- or Transition libraries. A compatible React Navigation binding is being qualified alongside this unreleased Fabric fork; there is not yet a public adapter release to install.
 
 ## Index <!-- omit in toc -->
 
@@ -20,6 +20,7 @@ This library in itself is not a Navigation- or Router library. Instead, it provi
   - [The `"react-native"` package field must point to `src`](#the-react-native-package-field-must-point-to-src)
   - [Migrating to the new architecture](#migrating-to-the-new-architecture)
 - [What changed in this fork](#what-changed-in-this-fork)
+- [Supported boundary](#supported-boundary)
 - [Motivation](#motivation)
 - [Basic usage](#basic-usage)
 - [How it works](#how-it-works)
@@ -33,14 +34,12 @@ This library in itself is not a Navigation- or Router library. Instead, it provi
 
 ## New Architecture (Fabric) support
 
-This fork targets the New Architecture. The native `SharedElementTransition` view is a
-Fabric component view (iOS `RCTViewComponentView` subclass, Android Fabric `ViewManager`)
-generated from a codegen spec, so it participates in Fabric's synchronous mount pipeline
-rather than the legacy paper renderer.
+This fork targets the New Architecture. Both the endpoint host and transition overlay are
+codegen Fabric views (iOS `RCTViewComponentView` subclasses and Android Fabric view
+managers), so endpoint identity comes from the mount pipeline instead of a window search
+or a process-global React tag.
 
-The old architecture still compiles behind `#ifdef RCT_NEW_ARCH_ENABLED`, but **the old
-architecture is unsupported on RN 0.86** (upstream RN removed it). Treat New-Arch as a
-hard requirement.
+Paper is not shipped or supported. New Architecture is a hard requirement.
 
 ### Requirements
 
@@ -54,11 +53,10 @@ hard requirement.
 
 ### Installation
 
-```bash
-yarn add react-native-shared-element
-# or
-npm install react-native-shared-element
-```
+This Fabric fork is not published to npm yet. A bare install of
+`react-native-shared-element` resolves the upstream package, not the Fabric implementation
+described here. Reproducible installation instructions will be added when this release is
+available from an immutable package or Git commit.
 
 iOS — install the pod (autolinked):
 
@@ -66,10 +64,10 @@ iOS — install the pod (autolinked):
 cd ios && pod install
 ```
 
-There is no manual linking step. The podspec calls `install_modules_dependencies`, which
-wires up React-RCTFabric, ReactCommon, React-Codegen, folly, the codegen build phase and
-the `-DRCT_NEW_ARCH_ENABLED` flag. On older RN versions without that helper it falls back
-to `React-Core`.
+There is no manual linking step. The podspec calls React Native 0.86's
+`install_modules_dependencies`, which wires React-RCTFabric, ReactCommon,
+React-Codegen, folly, the codegen build phase, and the
+`-DRCT_NEW_ARCH_ENABLED` flag.
 
 > This library is not shipped with Expo Go. To use it in an Expo project, [create a
 > development build](https://docs.expo.dev/develop/development-builds/create-a-build).
@@ -87,6 +85,7 @@ The native view is described by a codegen spec. The relevant `package.json` fiel
     "android": { "javaPackageName": "com.ijzerenhein.sharedelement" },
     "ios": {
       "componentProvider": {
+        "RNSharedElementHost": "RNSharedElementHostComponentView",
         "RNSharedElementTransition": "RNSharedElementTransitionComponentView"
       }
     }
@@ -94,9 +93,9 @@ The native view is described by a codegen spec. The relevant `package.json` fiel
 }
 ```
 
-RN codegen reads the TypeScript spec in `src/specs` and generates the native Fabric
-interfaces (`RNSharedElementSpec`) at build time. Autolinking then registers the component,
-so no additional configuration is needed in the host app.
+RN codegen reads the TypeScript specs in `src/specs` and generates the native Fabric
+interfaces (`RNSharedElementSpec`) at build time. Autolinking registers both component
+views, so no additional configuration is needed in the host app.
 
 ### The `"react-native"` package field must point to `src`
 
@@ -121,33 +120,39 @@ If you are coming from the upstream (old-architecture) package:
    default; otherwise set `newArchEnabled`).
 2. **Bump build settings:** iOS deployment target to **16.4**, and ensure the app builds
    with **C++20**.
-3. **No JS changes required** — `<SharedElement>`, `<SharedElementTransition>` and
-   `nodeFromRef` keep the exact same signatures.
+3. **Existing primitive usage remains compatible** — `<SharedElement>`,
+   `<SharedElementTransition>` and `nodeFromRef` retain the upstream API. New coordinators
+   can additionally use `transitionId`, `active`, and `onLifecycle` for deterministic
+   session ownership.
 4. **`react-native reset-cache` / clean pods.** Reinstall pods so the codegen build phase
    regenerates `RNSharedElementSpec`.
-5. **Android JS stack: use a transform-free card interpolator** (see below). The default
-   slide interpolator animates a `transform`, which trips RN 0.86's synchronous-mount
-   transform assertion.
+5. If you retain the legacy JS-stack adapter, use its documented transform-free screen
+   interpolator. Native-stack applications should use the companion coordinator instead.
 
-If you use the React Navigation binding, see
-[`react-navigation-shared-element`](../rnav-shared-element) for the stack-level migration
-notes.
+The matching React Navigation migration notes will be published with the companion
+adapter. Until then, do not combine this lifecycle API with the upstream navigation
+package, which does not own the deterministic native-stack handoff described here.
 
 ## What changed in this fork
 
-- **Fabric component view.** `RNSharedElementTransition` is now a New-Architecture Fabric
-  view (iOS `.mm` component view + Android Fabric ViewManager) generated from the
-  `RNSharedElementSpec` codegen spec, replacing the legacy paper view manager.
-- **iOS source-view resolution under Fabric.** Source views are resolved by `UIView.tag`
-  as stamped by `RCTComponentViewRegistry`, because under bridgeless `RCTBridgeProxy`
-  exposes no surface presenter. The native transition view must be given
-  `style={StyleSheet.absoluteFill}` or Fabric sizes it `0×0`.
-- **Build settings.** iOS min deployment target raised to **15.1**; C++ standard set to
-  **C++20** to match the React renderer headers.
-- **Old-arch compiles but is unsupported.** The native code is guarded by
-  `#ifdef RCT_NEW_ARCH_ENABLED`; on RN 0.86 the old architecture no longer exists, so
-  New-Arch is required.
-- **Android transform-free interpolator requirement (consumers).** The classic slide
+- **Exact Fabric endpoints.** `<SharedElement>` renders a small native host registered by
+  `(window, surfaceId, tag, mountGeneration)`. Recycled tags and stale async callbacks
+  cannot silently resolve to a different mount. Native-only detach/reattach temporarily
+  clears availability and then republishes the same generation; disposal, recycling, or
+  a real surface/tag change creates the next generation.
+- **Session-owned lifecycle.** `transitionId`, `active`, and `onLifecycle` expose bounded
+  capture readiness, capture failure, and restoration without inferring native state from
+  animation progress. Semantic endpoint invalidation is owned by the coordinator.
+- **Immutable content.** Native image and subtree adapters capture once per session. The
+  frame renderer never traverses or mutates a live React view or Fresco hierarchy.
+- **Driver-neutral rendering.** The root export retains RN Animated native-driver support;
+  `react-native-shared-element/reanimated` maps a Reanimated 4 shared value onto the same
+  native engine.
+- **Build settings.** The iOS deployment target is **16.4** and C++ is **C++20**, matching
+  Expo SDK 57 / React Native 0.86.
+- **Fabric-only package.** Paper managers and build fallbacks are not part of the
+  supported build; RN 0.86 New Architecture is required.
+- **Legacy Android JS-stack requirement.** The classic slide
   interpolator on the JS `@react-navigation/stack` animates a `transform`, tripping RN
   0.86 Android's synchronous-mount transform-override assert (a debug crash). Use a
   transform-free, opacity-only card interpolator (this is also the classic shared-element
@@ -161,8 +166,26 @@ notes.
   }}
   ```
 
-- **Public API unchanged.** `<SharedElement>`, `<SharedElementTransition>` and
-  `nodeFromRef` are identical to upstream.
+- **Upstream effects preserved.** `move`, all fade variants, every resize and alignment
+  mode, scroll clipping, image resize modes, styled surfaces, and measurement remain in
+  the native primitive. Lifecycle/session props are additive.
+
+## Supported boundary
+
+The maintained target is deliberately narrow: React Native 0.86 / Expo SDK 57,
+Fabric, iOS 16.4+, and Android API 24+. iOS and Android ship the same animation,
+resize, alignment, clipping, measurement, exact-identity, and restoration contract.
+The root RN Animated adapter exists for upstream primitive compatibility; the optional
+`/reanimated` adapter drives that same native renderer from a Reanimated shared value.
+
+Static React Native images, text, composite views, and styled surfaces are captured into
+immutable endpoint descriptors. Dynamic compositor surfaces such as video, maps, GL, and
+live animation are not borrowed or reparented; they are outside this release's contract.
+Paper, Windows, and Flow declarations are not shipped. The historical web implementation
+remains in source for upstream continuity but is not a qualified release platform. See
+[`docs/SUPPORT_MATRIX.md`](./docs/SUPPORT_MATRIX.md) for the exact matrix and test policy.
+The ownership model and renderer invariants are documented in
+[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 
 ## Motivation
 
@@ -251,10 +274,17 @@ Whenever the `<SharedElementTransition>` component is rendered, it performs the 
 - Obtain the visual content of the elements (e.g. an image or a view snapshot)
 - Render a visual copy of the start element at its current position
 - Hide the original elements whenever the visual copies are on the screen
-- Monitor the `position` prop and render the shared element transition accordingly
-- Upon unmount, unhide the original elements
+- Monitor the native progress prop and render the shared element transition accordingly
+- Restore the exact original visibility state before removing the overlay on every exit
 
-You typically do not use this component directly, but instead use a Router or Transition-engine which provides a higher-level API. For a ready-made React Navigation binding, use [`react-navigation-shared-element`](../rnav-shared-element).
+Capture is a barrier, not a side effect of the first animation frame. Progress may be
+advanced only after the required immutable endpoints are ready. Every native callback is
+matched to the endpoint surface and mount generation that produced it.
+
+You typically do not use this component directly, but instead use a Router or transition
+engine which provides a higher-level API. The compatible native-stack binding is not yet
+published; applications integrating this unreleased fork should not install the upstream
+navigation adapter as a substitute.
 
 ### Reanimated 4 progress
 
@@ -316,9 +346,9 @@ supply the `ancestor` for a start/end node.
 
 The `<SharedElementTransition>` component executes a shared element transition natively. It natively performs the following tasks: measure, clone, hide, animate and unhide, to achieve the best results.
 
-> **Fabric note:** give this component `style={StyleSheet.absoluteFill}` (or an explicit
-> size). Under Fabric it is measured by the layout system and will otherwise render at
-> `0×0`.
+> **Fabric note:** the transition renderer is absolute-fill internally. Mount it inside a
+> screen-sized overlay parent (as in the basic example) so Fabric gives that overlay a
+> definite containing block.
 
 #### Props
 
@@ -368,23 +398,28 @@ In this case you can use `resize="clip"` and `align="left-top"` to create a text
 
 #### SharedElementAlign
 
-`auto`, `left-center`, `left-top`, `left-right`, `right-center`, `right-top`, `right-right`, `center-top`, `center-center`, `center-bottom`
+`auto`, `left-top`, `left-center`, `left-bottom`, `right-top`, `right-center`, `right-bottom`, `center-top`, `center-center`, `center-bottom`
 
 When `auto` is selected, the default alignment strategy is used, which is `center-center`.
 
 ## Example app
 
-A working example / harness lives at `rnse-harness` (Expo SDK 57 / RN 0.86, New
-Architecture). Its `App.tsx` has an A/B toggle:
+A working verification harness lives at `rnse-harness` (Expo SDK 57 / RN 0.86, New
+Architecture):
 
-- **Screen A** drives the primitive directly with `Animated` (`<SharedElementTransition>`
-  interpolated by an `Animated.Value`).
-- **Screen B** is a list → detail `createSharedElementStackNavigator` that flies a tile +
-  title, using the React Navigation binding.
+- **A** exercises the primitive lifecycle, repeated generations, restoration, and RN
+  Animated native-driver compatibility.
+- **B** exercises the deterministic native-stack coordinator with multiple elements.
+- **C** is the Card Expand interaction: the container, hero, and title share one
+  Reanimated clock, including drag-to-dismiss and spring close.
+- **D** stress-tests virtualized/recycled endpoints, rapid requests, timeouts, and repeat
+  cycles across 120 rows.
+- **E** covers local/network images, text, composites, styled surfaces, resize modes,
+  alignment, and clipping.
+- **F** exercises native-only host detach/re-attach identity.
 
-Notes from the harness worth copying into your own app: the Metro config dedups the
-`react`, `react-native`, `react-native-shared-element` and navigation singletons, and
-`index.js` imports `react-native-gesture-handler` first.
+The harness Metro configuration deliberately resolves one copy of React, React Native,
+Reanimated, the core primitive, and the navigation adapter.
 
 ## License
 

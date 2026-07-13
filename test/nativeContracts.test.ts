@@ -1,24 +1,92 @@
 import { readFileSync } from "node:fs";
 
 describe("native component contracts", () => {
+  it("implements the generated Android TurboModule spec", () => {
+    const module = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementModule.java",
+      "utf8",
+    );
+
+    expect(module).toContain(
+      "extends NativeRNSharedElementTransitionModuleSpec",
+    );
+    expect(module).toContain(
+      "@ReactModule(name = NativeRNSharedElementTransitionModuleSpec.NAME)",
+    );
+    expect(module).not.toContain("ReactContextBaseJavaModule");
+  });
+
   it("declares the shared-element host as a Fabric view group", () => {
     const manager = readFileSync(
       "android/src/newarch/java/com/ijzerenhein/sharedelement/RNSharedElementHostManager.java",
-      "utf8"
+      "utf8",
     );
 
-    expect(manager).toContain("extends ViewGroupManager<RNSharedElementHostView>");
+    expect(manager).toContain(
+      "extends ViewGroupManager<RNSharedElementHostView>",
+    );
     expect(manager).not.toContain("extends SimpleViewManager");
+  });
+
+  it("treats native-only detach as temporary unavailability", () => {
+    const sharedElement = readFileSync("src/SharedElement.tsx", "utf8");
+    const iosHost = readFileSync(
+      "ios/RNSharedElementHostComponentView.mm",
+      "utf8",
+    );
+    const androidHost = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementHostView.java",
+      "utf8",
+    );
+
+    expect(sharedElement).toContain("registration.nodeHandle > 0");
+    expect(sharedElement).toContain("registration.mountGeneration > 0");
+    expect(iosHost).toContain("event.nodeHandle = 0");
+    expect(iosHost).toContain("event.mountGeneration = 0");
+    expect(iosHost).toContain("rnse_clearVisibilityLeases");
+    const detached = androidHost.slice(
+      androidHost.indexOf("protected void onDetachedFromWindow()"),
+      androidHost.indexOf("void dispose()"),
+    );
+    expect(detached).toContain("clearPublishedRegistration()");
+    expect(detached).not.toContain("clearVisibilityLeases()");
+    expect(detached).not.toContain("releaseRegistration()");
+    expect(detached).not.toContain("registry.unregister");
+    expect(androidHost).toContain(
+      "registry.unregister(surfaceId, reactTag, generation",
+    );
+  });
+
+  it("publishes Android re-attach identities after the Fabric mount batch", () => {
+    const host = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementHostView.java",
+      "utf8",
+    );
+
+    const register = host.indexOf("generation = registry.register");
+    const defer = host.indexOf("post(emitRegistrationEvent)");
+    const dispatch = host.indexOf(
+      "dispatcher.dispatchEvent(new OnSharedElementNodeEvent",
+    );
+
+    expect(register).toBeGreaterThan(-1);
+    expect(defer).toBeGreaterThan(register);
+    expect(dispatch).toBeGreaterThan(defer);
+    expect(host).toContain("removeCallbacks(emitRegistrationEvent)");
+    expect(host).toContain("emittedGeneration == generation");
+    expect(host).toContain("!isAttachedToWindow()");
+    expect(host).toContain("Window attachment is availability, not identity");
+    expect(host).toContain("if (generation == 0)");
   });
 
   it("commits Android session props atomically after generated setters", () => {
     const manager = readFileSync(
       "android/src/newarch/java/com/ijzerenhein/sharedelement/RNSharedElementTransitionManager.java",
-      "utf8"
+      "utf8",
     );
     const transition = readFileSync(
       "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransition.java",
-      "utf8"
+      "utf8",
     );
 
     expect(manager).toContain("view.setPendingTransitionId(transitionId)");
@@ -31,7 +99,7 @@ describe("native component contracts", () => {
   it("keeps the Fabric transition host frame immutable during progress", () => {
     const transition = readFileSync(
       "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransition.java",
-      "utf8"
+      "utf8",
     );
 
     expect(transition).toContain("Fabric owns this host's absolute-fill frame");
@@ -39,89 +107,187 @@ describe("native component contracts", () => {
     expect(transition).not.toContain("setTranslationX(parentLayout.left)");
     expect(transition).toContain("canvas.clipRect(mClipBounds)");
     expect(transition).toContain("private void showRenderer()");
-    expect(transition).toContain("setLayerType(View.LAYER_TYPE_HARDWARE, null)");
+    expect(transition).toContain(
+      "setLayerType(View.LAYER_TYPE_HARDWARE, null)",
+    );
     expect(transition).toContain("setLayerType(View.LAYER_TYPE_NONE, null)");
   });
 
-  it("captures iOS composites without mutating the live source layer", () => {
+  it("captures iOS composites without committing live chrome mutations", () => {
     const node = readFileSync("ios/RNSharedElementNode.m", "utf8");
-    const transition = readFileSync(
-      "ios/RNSharedElementTransition.m",
-      "utf8"
-    );
+    const transition = readFileSync("ios/RNSharedElementTransition.m", "utf8");
 
-    expect(node).toContain("includesChrome:YES");
+    expect(node).toContain("includesChrome:!capturesChildLayers");
+    expect(node).toContain("if (!isReactContainer) return NO");
     expect(node).not.toContain("layer.backgroundColor = nil");
     expect(node).not.toContain("layer.borderWidth = 0.0f");
     expect(node).not.toContain("layer.shadowOpacity = 0.0f");
+    expect(node).toContain("RNSharedElementRenderLayerWithoutRootOpacity");
+    expect(node).toContain("layer.opacity = rootOpacity");
     expect(node).not.toContain("_contentCache");
     expect(node).not.toContain("_styleCache");
     expect(node).toContain("_hiddenViewWasHidden = visibilityView.hidden");
-    expect(transition).toContain("suppressChrome:contentIncludesChrome");
+    expect(node).toContain("isExactSourceAttached");
+    expect(node).toContain("rnse_acquireVisibilityLease");
+    expect(transition).toContain("applyShadowStyle:interpolatedStyle");
+    expect(transition).toContain("background:_chromeStyleView");
+    expect(transition).toContain("border:_borderStyleView");
+    expect(transition).toContain("startIncludesChrome");
+    expect(transition).toContain("endIncludesChrome");
+    expect(transition).toContain("self.opaque = NO");
+    expect(transition).toContain("self.backgroundColor = UIColor.clearColor");
   });
 
   it("lets the Android host track desired alpha while native visibility is leased", () => {
     const host = readFileSync(
       "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementHostView.java",
-      "utf8"
+      "utf8",
     );
     const node = readFileSync(
       "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementNode.java",
-      "utf8"
+      "utf8",
     );
 
     expect(host).toContain("float requestedAlpha");
+    expect(host).toContain("float getRequestedAlpha()");
     expect(host).toContain("visibilityLeaseCount > 0 ? 0.0f : alpha");
     expect(host).toContain("super.setAlpha(requestedAlpha)");
     expect(node).toContain("acquireVisibilityLease()");
     expect(node).toContain("releaseVisibilityLease()");
+    expect(node).toContain(
+      "((RNSharedElementHostView) view).getRequestedAlpha()",
+    );
+    expect(node).toContain("mHideRefCount > 0 && sourceView == view");
   });
 
   it("bounds iOS capture retries and makes failure terminal for one session", () => {
-    const transition = readFileSync(
-      "ios/RNSharedElementTransition.m",
-      "utf8"
-    );
+    const transition = readFileSync("ios/RNSharedElementTransition.m", "utf8");
 
     expect(transition).toContain("RNSE_CAPTURE_TIMEOUT_SECONDS 1.25");
-    expect(transition).toContain('onLifecycle(@"capture-failed", reason)');
-    expect(transition).toContain("_failedTransitionId = strongSelf->_transitionId");
+    expect(transition).toContain("NSTimeInterval _captureDeadlines[4]");
     expect(transition).toContain(
-      "active && _failedTransitionId == _transitionId"
+      "_captureDeadlines[itemIndex] = now + RNSE_CAPTURE_TIMEOUT_SECONDS",
+    );
+    expect(transition).toContain(
+      "earliestDeadline = MIN(earliestDeadline, _captureDeadlines[itemIndex])",
+    );
+    expect(transition).toContain('onLifecycle(@"capture-failed", reason)');
+    expect(transition).toContain("_failedTransitionId = _transitionId");
+    expect(transition).toContain(
+      "active && _failedTransitionId == _transitionId",
     );
     expect(transition).toContain("[self cancelPendingRequests]");
-    expect(transition).toContain("endItem.node != nil && ![self isItemReady:endItem]");
+    expect(transition).toContain(
+      "const BOOL configured[] = { _startNodeConfigured, _endNodeConfigured }",
+    );
+    expect(transition).toContain(
+      "if (!configured[endpoint] ||\n        [self isEndpointReadyAtIndex:itemIndex",
+    );
+  });
+
+  it("initializes the Fabric iOS engine before installing lifecycle callbacks", () => {
+    const component = readFileSync(
+      "ios/RNSharedElementTransitionComponentView.mm",
+      "utf8",
+    );
+    const inactive = component.indexOf("_transition.active = NO");
+    const lifecycle = component.indexOf("_transition.onLifecycle =");
+
+    expect(inactive).toBeGreaterThan(-1);
+    expect(lifecycle).toBeGreaterThan(inactive);
+    expect(component).toContain("self.opaque = NO");
+    expect(component).toContain("self.backgroundColor = UIColor.clearColor");
   });
 
   it("captures immutable Android session content before entering the frame loop", () => {
     const content = readFileSync(
       "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementContent.java",
-      "utf8"
+      "utf8",
     );
     const node = readFileSync(
       "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementNode.java",
-      "utf8"
+      "utf8",
     );
     const drawable = readFileSync(
       "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementDrawable.java",
-      "utf8"
+      "utf8",
     );
 
     expect(content).toContain("final Bitmap bitmap");
-    expect(content).toContain("Bitmap.Config.ARGB_8888, false");
+    expect(content).toContain("source.copy(Bitmap.Config.ARGB_8888, false)");
+    expect(content).not.toContain("freeze(");
+    expect(content).toContain("captureCompositeContent");
+    expect(content).toContain("findDraweeActualBitmap");
     expect(content).not.toContain("View view;");
     expect(node).not.toContain("mContentCache");
     expect(node).not.toContain("mStyleCache");
     expect(drawable).not.toContain("ReactImageView");
     expect(drawable).not.toContain("GenericDraweeHierarchy");
     expect(drawable).not.toContain("mContent.view");
-    expect(drawable).toContain("shouldDrawInterpolatedChrome()");
+    expect(drawable).toContain("if (mDrawContent && mContent != null)");
+    expect(drawable).not.toContain("metadata.shouldDrawInterpolatedChrome");
+    expect(
+      readFileSync(
+        "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementSurfaceView.java",
+        "utf8",
+      ),
+    ).toContain(
+      "One shadow/chrome surface containing two pixel-only endpoint planes",
+    );
+  });
+
+  it("extracts Android endpoint chrome and image mode from the mounted native view", () => {
+    const style = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementStyle.java",
+      "utf8",
+    );
+    const node = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementNode.java",
+      "utf8",
+    );
+
+    expect(node).toContain(
+      "RNSharedElementStyle.applyNativeStyle(view, style)",
+    );
+    expect(style).toContain(
+      "BackgroundStyleApplicator.getBackgroundColor(view)",
+    );
+    expect(style).toContain("BackgroundStyleApplicator.getBorderWidth(view");
+    expect(style).toContain("BackgroundStyleApplicator.getBorderColor(view");
+    expect(style).toContain("BackgroundStyleApplicator.getBorderRadius(view");
+    expect(style).toContain("BackgroundStyleApplicator.getBorderStyle(view)");
+    expect(style).toContain("getActualImageScaleType()");
+  });
+
+  it("decodes Android fallback colors through the React Native color contract", () => {
+    const style = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementStyle.java",
+      "utf8",
+    );
+
+    expect(style).toContain(
+      "ColorPropConverter.getColor(value, context, fallback)",
+    );
+    expect(style).toContain("ReadableType.Number");
+    expect(style).toContain("ReadableType.Map");
+    expect(style).toContain("ReadableType.String");
+    expect(style).toContain("config.getType(key)");
+    expect(style).toContain("configuredFiniteNumber(config, key)");
+    expect(style).toContain("configuredEnum(");
+    expect(style).toContain("Double.isNaN(value) || Double.isInfinite(value)");
+    expect(style).toContain("catch (RuntimeException ignored)");
+    expect(style).not.toContain('config.getInt("backgroundColor")');
+    expect(style).not.toContain('config.getInt("borderColor")');
+    expect(style).not.toContain('config.getDouble("borderWidth")');
+    expect(style).not.toContain('config.getDouble("borderRadius")');
+    expect(style).not.toContain('config.getString("borderStyle")');
+    expect(style).not.toContain('config.getString("resizeMode")');
   });
 
   it("uses one reusable Android frame state and bounded endpoint capture deadlines", () => {
     const transition = readFileSync(
       "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransition.java",
-      "utf8"
+      "utf8",
     );
 
     expect(transition).toContain("new RNSharedElementFrameState()");
@@ -130,7 +296,95 @@ describe("native component contracts", () => {
     expect(transition).toContain("CAPTURE_TIMEOUT_MS = 1_250L");
     expect(transition).toContain('emitLifecycle("capture-failed", reason)');
     expect(transition).toContain("mCaptureFailureLatched");
-    expect(transition).not.toContain("RNSharedElementStyle.getInterpolatedLayout(");
-    expect(transition).not.toContain("RNSharedElementStyle.getInterpolatedStyle(");
+    expect(transition).toContain(
+      "mInitialLayoutPassCompleted = true;\n      updateCaptureDeadlines();",
+    );
+    expect(transition).not.toContain(
+      "RNSharedElementStyle.getInterpolatedLayout(",
+    );
+    expect(transition).not.toContain(
+      "RNSharedElementStyle.getInterpolatedStyle(",
+    );
+  });
+
+  it("aligns Android mount retries to one lifecycle-safe UI frame callback", () => {
+    const node = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementNode.java",
+      "utf8",
+    );
+
+    expect(node).toContain("import android.view.Choreographer");
+    expect(node).toContain(
+      "UiThreadUtil.runOnUiThread(this::scheduleRetryFrame)",
+    );
+    expect(node).toContain(
+      "if (mRetryFrameCallback != null || mRefCount <= 0 || !hasPendingRequests()) return",
+    );
+    expect(node).toContain("if (mRetryFrameCallback != this) return");
+    expect(node).toContain("mRetryFrameCallback = null");
+    expect(node).toContain("Choreographer.getInstance().removeFrameCallback(callback)");
+    expect(node).toContain("cancelRetryFrameIfIdle()");
+    expect(node).toContain("cancelRetryFrame();\n      mView = null");
+    expect(node.match(/postFrameCallback\(callback\)/g)).toHaveLength(1);
+    expect(node).not.toContain("android.os.Handler");
+    expect(node).not.toContain("postDelayed");
+    expect(node).not.toContain("RetryRunnable");
+  });
+
+  it("keeps the Android source clone visible through late destination capture", () => {
+    const transition = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransition.java",
+      "utf8",
+    );
+
+    expect(transition).toContain(
+      "boolean rendererReady = startReady || (startItem.getNode() == null && endReady)",
+    );
+    expect(transition).toContain(
+      "mSurfaceView.setRendererVisible(mActive && rendererReady)",
+    );
+    expect(transition).not.toContain("allPresentEndpointsReady");
+    expect(transition).toContain("boolean startPresent = startItem.getNode() != null");
+    expect(transition).toContain("boolean endPresent = endItem.getNode() != null");
+    expect(transition).toContain("(startPresent || endPresent)");
+    expect(transition).toContain("(!startPresent || startReady)");
+    expect(transition).toContain("(!endPresent || endReady)");
+  });
+
+  it("falls back to baked Android snapshots for inseparable clipping and tint", () => {
+    const content = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementContent.java",
+      "utf8",
+    );
+
+    expect(content).toContain(
+      "RNSharedElementClipping.hasNonVisibleOverflow(",
+    );
+    expect(content).toContain("viewGroup.getClipBounds() != null");
+    expect(content).toContain("child.getParent() != viewGroup");
+    expect(content).toContain("imageView.getColorFilter() != null");
+    expect(content).toContain("imageView.getImageTintList() != null");
+    expect(content).toContain(
+      "imageView.getScaleType() == ImageView.ScaleType.MATRIX",
+    );
+  });
+
+  it("uses React overflow semantics for Android ancestor clipping", () => {
+    const item = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransitionItem.java",
+      "utf8",
+    );
+    const clipping = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementClipping.java",
+      "utf8",
+    );
+
+    expect(item).toContain(
+      "RNSharedElementClipping.clipsTransitionBounds(viewGroup)",
+    );
+    expect(clipping).toContain("viewGroup.getClipChildren()");
+    expect(clipping).toContain("viewGroup.getClipBounds() != null");
+    expect(clipping).toContain("instanceof ReactViewGroup");
+    expect(clipping).toContain("getOverflow()");
   });
 });

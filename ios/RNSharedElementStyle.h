@@ -20,12 +20,15 @@
 @property (nonatomic, readonly) RNSharedElementCornerRadii *cornerRadii;
 @property (nonatomic, assign) CGFloat borderWidth;
 @property (nonatomic, strong) UIColor *borderColor;
+@property (nonatomic, assign) RCTBorderStyle borderStyle;
 @property (nonatomic, assign) CGFloat shadowOpacity;
 @property (nonatomic, assign) CGFloat shadowRadius;
 @property (nonatomic, assign) CGSize shadowOffset;
 @property (nonatomic, strong) UIColor *shadowColor;
 - (instancetype)init;
 - (instancetype)initWithView:(UIView*) view;
+- (instancetype)initWithView:(UIView*)view
+                 styleConfig:(NSDictionary<NSString*, id>*)styleConfig;
 
 + (NSString*) stringFromTransform:(CATransform3D) transform;
 + (CATransform3D) getAbsoluteViewTransform:(UIView*) view;

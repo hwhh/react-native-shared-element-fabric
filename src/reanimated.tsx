@@ -3,13 +3,13 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 
-import RNSharedElementTransitionNativeComponent from "./specs/RNSharedElementTransitionNativeComponent";
+import { RNSharedElementTransitionView } from "./RNSharedElementTransitionView";
 import { SharedElementTransitionRenderer } from "./internal/SharedElementTransitionRenderer";
 import type { SharedElementTransitionProps } from "./SharedElementTransition.types";
 
-const ReanimatedNativeTransition = Animated.createAnimatedComponent(
-  RNSharedElementTransitionNativeComponent
-);
+const ReanimatedNativeTransition = RNSharedElementTransitionView
+  ? Animated.createAnimatedComponent(RNSharedElementTransitionView)
+  : undefined;
 
 export type ReanimatedSharedElementTransitionProps = Omit<
   SharedElementTransitionProps,
@@ -28,6 +28,7 @@ export function ReanimatedSharedElementTransition({
   ...props
 }: ReanimatedSharedElementTransitionProps) {
   const animatedProps = useAnimatedProps(() => {
+    "worklet";
     const value = progress.value;
     return {
       nodePosition: Number.isFinite(value)

@@ -11,7 +11,6 @@
 		212F5AFF24335FD400C3F52E /* RNSharedElementCornerRadii.m in Sources */ = {isa = PBXBuildFile; fileRef = 212F5AFD24335FD400C3F52E /* RNSharedElementCornerRadii.m */; };
 		214D6B5F22B01BDA00227ED9 /* RNSharedElementNodeManager.m in Sources */ = {isa = PBXBuildFile; fileRef = 214D6B5522B01BD900227ED9 /* RNSharedElementNodeManager.m */; };
 		214D6B6022B01BDA00227ED9 /* RNSharedElementNode.m in Sources */ = {isa = PBXBuildFile; fileRef = 214D6B5622B01BD900227ED9 /* RNSharedElementNode.m */; };
-		214D6B6122B01BDA00227ED9 /* RNSharedElementTransitionManager.m in Sources */ = {isa = PBXBuildFile; fileRef = 214D6B5A22B01BD900227ED9 /* RNSharedElementTransitionManager.m */; };
 		214D6B6222B01BDA00227ED9 /* RNSharedElementTransition.m in Sources */ = {isa = PBXBuildFile; fileRef = 214D6B5C22B01BD900227ED9 /* RNSharedElementTransition.m */; };
 		214D6B6422B01C5800227ED9 /* RNSharedElementStyle.m in Sources */ = {isa = PBXBuildFile; fileRef = 214D6B6322B01C5800227ED9 /* RNSharedElementStyle.m */; };
 		2157927E237AFB23003B1102 /* RNSharedElementContent.m in Sources */ = {isa = PBXBuildFile; fileRef = 2157927C237AFB23003B1102 /* RNSharedElementContent.m */; };
@@ -43,11 +42,9 @@
 		214D6B5722B01BD900227ED9 /* RNSharedElementNodeManager.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementNodeManager.h; sourceTree = "<group>"; };
 		214D6B5822B01BD900227ED9 /* RNSharedElementStyle.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementStyle.h; sourceTree = "<group>"; };
 		214D6B5922B01BD900227ED9 /* RNSharedElementTypes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementTypes.h; sourceTree = "<group>"; };
-		214D6B5A22B01BD900227ED9 /* RNSharedElementTransitionManager.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = RNSharedElementTransitionManager.m; sourceTree = "<group>"; };
 		214D6B5B22B01BD900227ED9 /* RNSharedElementTransition.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementTransition.h; sourceTree = "<group>"; };
 		214D6B5C22B01BD900227ED9 /* RNSharedElementTransition.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = RNSharedElementTransition.m; sourceTree = "<group>"; };
 		214D6B5D22B01BD900227ED9 /* RNSharedElementDelegate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementDelegate.h; sourceTree = "<group>"; };
-		214D6B5E22B01BDA00227ED9 /* RNSharedElementTransitionManager.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementTransitionManager.h; sourceTree = "<group>"; };
 		214D6B6322B01C5800227ED9 /* RNSharedElementStyle.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = RNSharedElementStyle.m; sourceTree = "<group>"; };
 		2157927C237AFB23003B1102 /* RNSharedElementContent.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = RNSharedElementContent.m; sourceTree = "<group>"; };
 		2157927D237AFB23003B1102 /* RNSharedElementContent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RNSharedElementContent.h; sourceTree = "<group>"; };
@@ -79,8 +76,6 @@
 			children = (
 				214D6B5B22B01BD900227ED9 /* RNSharedElementTransition.h */,
 				214D6B5C22B01BD900227ED9 /* RNSharedElementTransition.m */,
-				214D6B5E22B01BDA00227ED9 /* RNSharedElementTransitionManager.h */,
-				214D6B5A22B01BD900227ED9 /* RNSharedElementTransitionManager.m */,
 				21CDDEBD22C612EB0081ABDB /* RNSharedElementTransitionItem.h */,
 				21CDDEBE22C612EC0081ABDB /* RNSharedElementTransitionItem.m */,
 				214D6B5422B01BD900227ED9 /* RNSharedElementNode.h */,
@@ -164,7 +159,6 @@
 				214D6B5F22B01BDA00227ED9 /* RNSharedElementNodeManager.m in Sources */,
 				212F5AFF24335FD400C3F52E /* RNSharedElementCornerRadii.m in Sources */,
 				2157927E237AFB23003B1102 /* RNSharedElementContent.m in Sources */,
-				214D6B6122B01BDA00227ED9 /* RNSharedElementTransitionManager.m in Sources */,
 				214D6B6022B01BDA00227ED9 /* RNSharedElementNode.m in Sources */,
 				214D6B6422B01C5800227ED9 /* RNSharedElementStyle.m in Sources */,
 				21CDDEBF22C612EC0081ABDB /* RNSharedElementTransitionItem.m in Sources */,

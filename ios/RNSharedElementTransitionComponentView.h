@@ -2,9 +2,7 @@
 //  RNSharedElementTransitionComponentView.h
 //  react-native-shared-element
 //
-//  Fabric (new architecture) component view for the "RNSharedElementTransition"
-//  component. Compiled only under the new architecture; on old arch the legacy
-//  RNSharedElementTransitionManager (RCTViewManager) provides the component.
+//  Fabric component view for "RNSharedElementTransition".
 //
 
 #ifdef RCT_NEW_ARCH_ENABLED

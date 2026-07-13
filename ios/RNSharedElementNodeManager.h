@@ -12,9 +12,9 @@
 
 - (instancetype)init;
 - (RNSharedElementNode*)acquireKey:(RNSharedElementNodeKey*)nodeKey view:(UIView*)view;
-
-/** Legacy/Paper compatibility. Fabric callers must use acquireKey:view:. */
-- (RNSharedElementNode*) acquire:(NSNumber*) reactTag view:(UIView*)view isParent:(BOOL)isParent;
+- (RNSharedElementNode*)acquireKey:(RNSharedElementNodeKey*)nodeKey
+                              view:(UIView*)view
+                       styleConfig:(NSDictionary<NSString*, id>*)styleConfig;
 - (long) release:(RNSharedElementNode*) node;
 
 @end

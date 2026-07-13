@@ -3,79 +3,53 @@
 All notable changes to this fork are documented here. This project adheres to
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Entries below the
-`0.9.0-rc0` heading are inherited from upstream
+`0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
-## [0.9.0-rc0] - Unreleased — New Architecture (Fabric) fork
+## [0.9.0-rc0-fabric.3] - Unreleased
 
-First release of the New Architecture fork of the native primitive. Proven
-working on Expo SDK 57 / React Native 0.86 / New Architecture, on **both** iOS and
-Android, driving the shared element directly with `Animated` — the element flies,
-resizes, and cross-fades with correct rounded corners.
-
-Public API is unchanged from upstream: `<SharedElement>`,
-`<SharedElementTransition>`, `nodeFromRef`.
+Modern Fabric release preserving the upstream primitive effects and public root
+API: `<SharedElement>`, `<SharedElementTransition>`, and `nodeFromRef`.
 
 ### Added
 
-- **Fabric / TurboModule / codegen port.** Ported `<SharedElementTransition>` to a
-  Fabric native component and moved the native module onto the TurboModule /
-  codegen pipeline. Codegen spec name is `RNSharedElementSpec`
-  (`codegenConfig`). The package's `"react-native"` field points at `src` so
-  Metro bundles the **typed** codegen spec — shipping only the `tsc`-compiled
-  spec strips the types and the Fabric view config cannot be generated. Do not
-  repoint this at the compiled output.
-- **iOS Fabric view-tag resolution.** Source views are now resolved under Fabric via
-  the `UIView.tag` stamped by `RCTComponentViewRegistry`, because `RCTBridgeProxy`
-  exposes no surface presenter under bridgeless.
-- **Android new-architecture view manager + `resolveView`.** Collapsed the former
-  old-arch/new-arch dual code paths down to the New Architecture manager and
-  resolve views through `resolveView`.
+- Exact window-scoped Fabric endpoint registration keyed by surface, tag, and
+  mount generation. A transient detach publishes zero identity and re-attaches
+  with the same generation; disposal, recycling, or a surface/tag change creates
+  the next generation.
+- A deterministic native lifecycle (`transitionId`, `active`, readiness, capture
+  failure, and restoration) for coordinator ownership.
+- An optional `/reanimated` entry point that drives the same native renderer from
+  one Reanimated shared value without importing Reanimated from the root API.
+- Immutable native capture descriptors for images and static composite views.
 
 ### Changed
 
-- **True cross-dissolve.** Reworked the fade so source and target genuinely
-  cross-dissolve through the transition, replacing the previous
-  fade-out-then-fade-in.
+- Native rendering uses stable shadow, chrome, source-pixel, and destination-pixel
+  planes so fades do not double-render borders/backgrounds; proven-opaque
+  captures retain full coverage through the dissolve.
+- Endpoint visibility is reference-counted and restores the caller's desired
+  alpha/hidden state after completion, interruption, detach, and recycle.
+- The package boundary is React Native 0.86 Fabric, iOS 16.4+, Android API 24+,
+  and C++20. Paper and the stale Windows implementation are not shipped.
 
 ### Fixed
 
-- **Codegen spec imports `codegenNativeComponent` from the `react-native` root.**
-  RN 0.86 re-exports it there and the codegen parser accepts the named root import
-  (the pattern `react-native-screens` uses), so the spec no longer triggers RN's
-  deep-import deprecation warning. (The deep
-  `react-native/Libraries/Utilities/codegenNativeComponent` import still works but
-  is deprecated on 0.86.)
-- **`drawPlainView` pixel/dip corner-radius fix.** `drawPlainView` was mixing pixel
-  and dip units when computing the corner radius, producing wrong rounded corners
-  at non-1x densities. Radii are now computed in consistent units so rounded
-  corners match the source/target across densities.
-- **iOS transition view sizing.** The native transition view must be rendered with
-  `style={StyleSheet.absoluteFill}`; without it Fabric sizes the view `0x0` and
-  nothing is drawn.
-
-### Performance
-
-- **iOS:** removed the per-frame offscreen mask pass that re-rendered a mask layer
-  on every animation frame.
-- Deduplicate scenes so a shared element is not resolved/drawn more than once per
-  transition.
-- Tear down the resolve **retry loop** on completion/unmount instead of leaving it
-  spinning after the transition ends.
-
-### Compatibility / requirements
-
-- **Requires the New Architecture (Fabric).** The code still compiles on the old
-  architecture behind `#ifdef`, but the old architecture is unsupported on
-  RN 0.86 (it has been removed there).
-- iOS deployment target **15.1**; **C++20**.
-- Peers: `react`, `react-native`.
-
-### Fork notes (maintainers)
-
-- Android must fully recompile the `file:`-symlinked library with a Gradle
-  **clean** — the build cache misses content changes behind a symlink. Dev-loop
-  note, not a consumer concern.
+- Recycled Fabric tags and late lifecycle callbacks cannot resolve to a newer
+  mount.
+- Transparent images use correct complementary crossfade composition; the opaque
+  dissolve optimization requires both proven-opaque endpoints to cover the same
+  evaluated pixel region.
+- iOS `move` uses the same complete resize/alignment evaluator as the fade modes
+  and renders the end content when the start endpoint is intentionally absent.
+- iOS content capture remains retryable when Fabric resolves a source before its
+  first non-zero layout instead of silently reaching the capture deadline.
+- Composite captures preserve custom native drawing through a full-layer fallback
+  when child-only chrome separation would be unsafe.
+- Capture deadlines, request cancellation, clipping masks, and style resources are
+  bounded or reused instead of allocating/traversing live views in the frame loop.
+- The typed codegen sources remain available to Metro and Git-package `prepack`
+  builds emit the compiled JS/type exports.
 
 ---
 

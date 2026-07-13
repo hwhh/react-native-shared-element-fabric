@@ -9,10 +9,8 @@ import com.facebook.react.uimanager.events.Event;
  * Measure event dispatched by {@link RNSharedElementTransition} through the
  * {@link com.facebook.react.uimanager.events.EventDispatcher}.
  *
- * The native event name is "topMeasureNode". Both the old-arch view manager
- * (bubbling registration) and the new-arch view manager (direct registration)
- * map it back to the JS "onMeasureNode" handler. This EventDispatcher-based
- * path works on both the old (Paper) and new (Fabric) architectures.
+ * The native event name is "topMeasureNode". The Fabric manager maps it back
+ * to the JS "onMeasureNode" handler through EventDispatcher.
  */
 public class OnMeasureNodeEvent extends Event<OnMeasureNodeEvent> {
   public static final String EVENT_NAME = "topMeasureNode";

@@ -11,7 +11,6 @@ const phases: ReadonlySet<string> = new Set<SharedElementTransitionPhase>([
   "ready",
   "restored",
   "capture-failed",
-  "invalidated",
 ]);
 
 function finiteInteger(value: unknown): number | null {
@@ -20,13 +19,18 @@ function finiteInteger(value: unknown): number | null {
     : null;
 }
 
-function parseIdentity(value: LifecycleEvent["startNode"]): SharedElementIdentity | null {
+function parseIdentity(
+  value: LifecycleEvent["startNode"]
+): SharedElementIdentity | null {
   const nodeHandle = finiteInteger(value?.nodeHandle);
   const surfaceId = finiteInteger(value?.surfaceId);
   const mountGeneration = finiteInteger(value?.mountGeneration);
   if (nodeHandle == null || surfaceId == null || mountGeneration == null) {
     return null;
   }
+  const isEmpty = nodeHandle === 0 && surfaceId === 0 && mountGeneration === 0;
+  const isMounted = nodeHandle > 0 && surfaceId > 0 && mountGeneration > 0;
+  if (!isEmpty && !isMounted) return null;
   return { nodeHandle, surfaceId, mountGeneration };
 }
 

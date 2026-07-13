@@ -21,11 +21,8 @@
 @property (nonatomic, assign) RNSharedElementAlign align;
 @property (nonatomic, strong) RNSharedElementNode* startNode;
 @property (nonatomic, strong) RNSharedElementNode* startAncestor;
-// NOTE: This is intentionally typed as a bare block (identical signature to
-// RCTDirectEventBlock) so that both architectures can assign it:
-//  - Old arch: the RCTViewManager exports it via RCT_EXPORT_VIEW_PROPERTY(onMeasureNode, RCTDirectEventBlock)
-//  - New arch: the Fabric component view assigns a block that marshals the
-//    NSDictionary into the generated EventEmitter struct.
+// The Fabric component view assigns blocks that marshal these engine payloads
+// into generated EventEmitter structs.
 @property (nonatomic, copy) void (^onMeasureNode)(NSDictionary *body);
 @property (nonatomic, copy) void (^onLifecycle)(NSString *phase, NSString *reason);
 @property (nonatomic, strong) RNSharedElementNode* endNode;
@@ -33,9 +30,9 @@
 
 - (instancetype)initWithNodeManager:(RNSharedElementNodeManager*)nodeManager;
 
-// Arch-neutral entry points. On old arch these are called from the thin
-// reactSetFrame:/didSetProps: overrides; on new arch they are called from the
-// Fabric component view's updateLayoutMetrics:/finalizeUpdates:.
+// Called from the Fabric component view's layout/finalize callbacks.
+- (void)setStartNodeConfigured:(BOOL)startConfigured
+             endNodeConfigured:(BOOL)endConfigured;
 - (void)hostBoundsDidChange:(CGRect)bounds;
 - (void)hostDidFinalizeProps;
 

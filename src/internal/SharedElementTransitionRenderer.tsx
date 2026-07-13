@@ -34,7 +34,13 @@ type MeasurementState = Partial<
   Record<SharedElementNodeType, SharedElementMeasureData>
 >;
 
+type SessionMeasurements = Readonly<{
+  key: string;
+  values: MeasurementState;
+}>;
+
 const emptyEndpoint: SharedElementEndpoint = {};
+const emptyMeasurements: MeasurementState = {};
 
 const debugColors: Readonly<Record<SharedElementNodeType, string>> = {
   startNode: "#82B2E8",
@@ -57,6 +63,14 @@ const debugStyles = StyleSheet.create({
 });
 
 let availabilityWarningShown = false;
+
+function endpointIdentityKey(endpoint: SharedElementEndpoint) {
+  const key = (node: SharedElementEndpoint["node"]) =>
+    node
+      ? `${node.nodeHandle}:${node.surfaceId ?? 0}:${node.mountGeneration ?? 0}`
+      : "0:0:0";
+  return `${key(endpoint.node)}@${key(endpoint.ancestor)}`;
+}
 
 function warnUnavailable() {
   if (availabilityWarningShown) return;
@@ -169,22 +183,32 @@ export function SharedElementTransitionRenderer({
   onMeasure,
   onLifecycle,
 }: RendererProps) {
-  const [measurements, setMeasurements] =
-    React.useState<MeasurementState>({});
+  const measurementKey = `${transitionId}:${endpointIdentityKey(
+    start
+  )}->${endpointIdentityKey(end)}`;
+  const [sessionMeasurements, setSessionMeasurements] =
+    React.useState<SessionMeasurements>({ key: measurementKey, values: {} });
+  const measurements =
+    sessionMeasurements.key === measurementKey
+      ? sessionMeasurements.values
+      : emptyMeasurements;
 
   const onMeasureNode = React.useCallback(
     (event: Readonly<{ nativeEvent: MeasureEvent }>) => {
       const nativeEvent = parseMeasureEvent(event.nativeEvent);
       if (!nativeEvent) return;
       if (debug) {
-        setMeasurements((current) => ({
-          ...current,
-          [nativeEvent.node]: nativeEvent,
+        setSessionMeasurements((current) => ({
+          key: measurementKey,
+          values: {
+            ...(current.key === measurementKey ? current.values : {}),
+            [nativeEvent.node]: nativeEvent,
+          },
         }));
       }
       onMeasure?.({ nativeEvent } satisfies SharedElementOnMeasureEvent);
     },
-    [debug, onMeasure]
+    [debug, measurementKey, onMeasure]
   );
 
   const onNativeLifecycle = React.useCallback(

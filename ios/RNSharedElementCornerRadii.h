@@ -30,6 +30,11 @@ typedef NS_ENUM(NSInteger, RNSharedElementCorner) {
 - (void)updateClipMaskForLayer:(CALayer *)layer
                         bounds:(CGRect)bounds
                     shapeLayer:(CAShapeLayer *)shapeLayer;
+- (void)updateBorderStrokeForLayer:(CAShapeLayer *)shapeLayer
+                            bounds:(CGRect)bounds
+                             width:(CGFloat)width
+                             color:(UIColor *)color
+                             style:(RCTBorderStyle)style;
 - (void)updateShadowPathForLayer:(CALayer *)layer bounds:(CGRect)bounds;
 - (RCTCornerRadii)radiiForBounds:(CGRect)bounds;
 

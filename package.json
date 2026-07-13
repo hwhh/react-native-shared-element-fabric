@@ -1,6 +1,6 @@
 {
   "name": "react-native-shared-element",
-  "version": "0.9.0-rc0-fabric.2",
+  "version": "0.9.0-rc0-fabric.3",
   "description": "Native shared element transition primitives for react-native 💫 (New-Architecture / Fabric fork)",
   "main": "build/index.js",
   "types": "build/index.d.ts",
@@ -20,17 +20,20 @@
   },
   "packageManager": "yarn@4.12.0",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=20.19.4"
   },
   "scripts": {
-    "build": "expo-module build",
+    "build": "expo-module clean && expo-module build",
     "clean": "expo-module clean",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint src scripts test --max-warnings=0",
     "test": "jest --runInBand",
+    "test:source-contracts": "node --test tests/ios/*.test.mjs",
+    "test:ios:pure": "node scripts/test-ios-pure.mjs",
     "codegen:check": "node scripts/check-codegen.mjs",
     "package:check": "node scripts/check-package.mjs",
-    "verify": "yarn typecheck && yarn lint && yarn test && yarn build && yarn codegen:check && yarn package:check"
+    "prepack": "expo-module clean && expo-module build",
+    "verify": "yarn typecheck && yarn lint && yarn test && yarn test:source-contracts && yarn test:ios:pure && yarn build && yarn codegen:check && yarn package:check"
   },
   "keywords": [
     "react-native-shared-element",
@@ -50,11 +53,12 @@
   "files": [
     "src/",
     "build/",
-    "/ios",
-    "/*.podspec",
-    "/android",
-    "/windows",
-    "/web"
+    "docs/",
+    "ios/",
+    "RNSharedElement.podspec",
+    "android/build.gradle",
+    "android/src/main/",
+    "android/src/newarch/"
   ],
   "devDependencies": {
     "@babel/core": "7.29.7",

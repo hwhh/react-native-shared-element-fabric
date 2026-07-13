@@ -4,8 +4,116 @@
 //
 
 #import "RNSharedElementStyle.h"
+#import <React/RCTConvert.h>
 #import <React/RCTView.h>
-#import <objc/runtime.h>
+#import <math.h>
+
+static NSNumber* RNSharedElementStyleNumber(
+  NSDictionary<NSString*, id>* config,
+  NSString* key)
+{
+  id value = config[key];
+  return [value isKindOfClass:[NSNumber class]] ? value : nil;
+}
+
+static void RNSharedElementApplyConfiguredRadius(
+  NSDictionary<NSString*, id>* config,
+  NSString* key,
+  RNSharedElementCorner corner,
+  RNSharedElementCornerRadii* radii)
+{
+  NSNumber* value = RNSharedElementStyleNumber(config, key);
+  if (value != nil) [radii setRadius:MAX(0.0, value.doubleValue) corner:corner];
+}
+
+static BOOL RNSharedElementLayerHasBorderRepresentation(CALayer *layer)
+{
+  return layer.borderColor != nil || fabs(layer.borderWidth) > CGFLOAT_EPSILON;
+}
+
+static BOOL RNSharedElementLayerHasShadowRepresentation(CALayer *layer)
+{
+  return layer.shadowColor != nil || layer.shadowPath != nil ||
+    layer.shadowOpacity > 0.0f || layer.shadowRadius > 0.0f ||
+    !CGSizeEqualToSize(layer.shadowOffset, CGSizeZero);
+}
+
+static BOOL RNSharedElementUniformRadiusFromMask(
+  CALayer *layer,
+  CGFloat *radius)
+{
+  if (![layer.mask isKindOfClass:[CAShapeLayer class]]) return NO;
+  CGPathRef path = ((CAShapeLayer *)layer.mask).path;
+  if (path == nil) return NO;
+
+  CGRect bounds = CGPathGetPathBoundingBox(path);
+  CGPoint start = CGPathGetCurrentPoint(path);
+  if (CGRectIsEmpty(bounds) ||
+      fabs(start.x - CGRectGetMinX(bounds)) > CGFLOAT_EPSILON) {
+    return NO;
+  }
+  CGFloat candidate = start.y - CGRectGetMinY(bounds);
+  if (candidate < 0.0f || candidate > MIN(bounds.size.width, bounds.size.height) / 2.0f) {
+    return NO;
+  }
+
+  RCTCornerRadii radii = {
+    .topLeftHorizontal = candidate,
+    .topLeftVertical = candidate,
+    .topRightHorizontal = candidate,
+    .topRightVertical = candidate,
+    .bottomLeftHorizontal = candidate,
+    .bottomLeftVertical = candidate,
+    .bottomRightHorizontal = candidate,
+    .bottomRightVertical = candidate,
+  };
+  CGPathRef expected = RCTPathCreateWithRoundedRect(
+    bounds,
+    RCTGetCornerInsets(radii, UIEdgeInsetsZero),
+    NULL,
+    NO
+  );
+  BOOL matches = CGPathEqualToPath(path, expected);
+  CGPathRelease(expected);
+  if (matches) *radius = candidate;
+  return matches;
+}
+
+static RNSharedElementCornerRadii *RNSharedElementLayerCornerRadii(
+  CALayer *layer,
+  UIUserInterfaceLayoutDirection layoutDirection)
+{
+  CGFloat radius = layer.cornerRadius;
+  if (radius <= CGFLOAT_EPSILON &&
+      !RNSharedElementUniformRadiusFromMask(layer, &radius)) {
+    return nil;
+  }
+
+  RNSharedElementCornerRadii *radii = [RNSharedElementCornerRadii new];
+  radii.layoutDirection = layoutDirection;
+  CACornerMask corners = layer.maskedCorners;
+  CACornerMask allCorners = kCALayerMinXMinYCorner |
+    kCALayerMaxXMinYCorner |
+    kCALayerMinXMaxYCorner |
+    kCALayerMaxXMaxYCorner;
+  if (corners == 0 || corners == allCorners) {
+    [radii setRadius:radius corner:RNSharedElementCornerAll];
+  } else {
+    [radii setRadius:(corners & kCALayerMinXMinYCorner) ? radius : 0.0f
+              corner:RNSharedElementCornerTopLeft];
+    [radii setRadius:(corners & kCALayerMaxXMinYCorner) ? radius : 0.0f
+              corner:RNSharedElementCornerTopRight];
+    [radii setRadius:(corners & kCALayerMinXMaxYCorner) ? radius : 0.0f
+              corner:RNSharedElementCornerBottomLeft];
+    [radii setRadius:(corners & kCALayerMaxXMaxYCorner) ? radius : 0.0f
+              corner:RNSharedElementCornerBottomRight];
+  }
+  return radii;
+}
+
+@interface RNSharedElementStyle ()
+- (void)applyStyleConfig:(NSDictionary<NSString*, id>*)config;
+@end
 
 @implementation RNSharedElementStyle
 
@@ -13,76 +121,163 @@
 {
   if ((self = [super init])) {
     _cornerRadii = [RNSharedElementCornerRadii new];
+    _contentMode = UIViewContentModeScaleToFill;
+    _opacity = 1.0f;
+    _backgroundColor = UIColor.clearColor;
+    _borderColor = UIColor.clearColor;
+    _borderStyle = RCTBorderStyleSolid;
+    _shadowColor = UIColor.clearColor;
   }
   return self;
 }
 
 - (instancetype)initWithView:(UIView*) view
 {
-  if ((self = [super init])) {
+  return [self initWithView:view styleConfig:nil];
+}
+
+- (instancetype)initWithView:(UIView*)view
+                 styleConfig:(NSDictionary<NSString*, id>*)styleConfig
+{
+  if ((self = [self init])) {
     _view = view;
+    _cornerRadii.layoutDirection = view.effectiveUserInterfaceLayoutDirection;
+
+    // Seed values that Fabric may flatten or render through private layers.
+    // Observable mounted values are sampled afterwards and therefore remain
+    // authoritative even when they changed after the JS node was published.
+    [self applyStyleConfig:styleConfig];
+
+    CALayer* layer = view.layer;
     _size = view.bounds.size;
     _transform = [RNSharedElementStyle getAbsoluteViewTransform:view];
-    
-    // Set base props from style
-    CALayer* layer = view.layer;
     _opacity = layer.opacity;
-    _borderWidth = layer.borderWidth;
-    _borderColor = layer.borderColor ? [UIColor colorWithCGColor:layer.borderColor] : [UIColor clearColor];
-    _backgroundColor = layer.backgroundColor ? [UIColor colorWithCGColor:layer.backgroundColor] : [UIColor clearColor];
-    _shadowColor = layer.shadowColor ? [UIColor colorWithCGColor:layer.shadowColor] : [UIColor clearColor];
-    _shadowOffset = layer.shadowOffset;
-    _shadowRadius = layer.shadowRadius;
-    _shadowOpacity = layer.shadowOpacity;
-    
-    // On RN60 and beyond, certain styles are not immediately applied to the view/layer
-    // when a borderWidth is set on the view. Therefore, as a fail-safe we also try to
-    // get the props from the RCTView directly, when possible.
+    if ([view isKindOfClass:[UIImageView class]]) {
+      _contentMode = view.contentMode;
+    }
+
+    UIColor *mountedBackground = view.backgroundColor;
+    if (mountedBackground != nil) {
+      _backgroundColor = mountedBackground;
+    } else if (layer.backgroundColor != nil) {
+      _backgroundColor = [UIColor colorWithCGColor:layer.backgroundColor];
+    }
+
+    if (RNSharedElementLayerHasBorderRepresentation(layer)) {
+      _borderWidth = MAX(0.0f, layer.borderWidth);
+      _borderColor = layer.borderColor
+        ? [UIColor colorWithCGColor:layer.borderColor]
+        : UIColor.blackColor;
+    }
+    if (RNSharedElementLayerHasShadowRepresentation(layer)) {
+      _shadowColor = layer.shadowColor
+        ? [UIColor colorWithCGColor:layer.shadowColor]
+        : UIColor.clearColor;
+      _shadowOffset = layer.shadowOffset;
+      _shadowRadius = layer.shadowRadius;
+      _shadowOpacity = layer.shadowOpacity;
+    }
+
+    RNSharedElementCornerRadii *mountedRadii = RNSharedElementLayerCornerRadii(
+      layer,
+      view.effectiveUserInterfaceLayoutDirection
+    );
+    if (mountedRadii != nil) {
+      _cornerRadii = mountedRadii;
+    }
+
+    // RCTView exposes its configured border values directly. This branch is
+    // retained for nodeFromRef compatibility; Fabric component views use the
+    // generalized layer + declarative-config path and require no private ivars.
     if ([view isKindOfClass:[RCTView class]]) {
       RCTView* rctView = (RCTView*) view;
       _cornerRadii = [RNSharedElementStyle cornerRadiiFromRCTView: rctView];
       _borderWidth = rctView.borderWidth >= 0.0f ? rctView.borderWidth : 0.0f;
-      _backgroundColor = rctView.backgroundColor ? rctView.backgroundColor : [UIColor clearColor];
-      
-      // As of react-native 0.65, the borderColor type was changed from CGColorRef to UIColor*
-      objc_property_t propertyType = class_getProperty([RCTView class], "borderColor");
-      const char *propertyAttrs = property_getAttributes(propertyType);
-      BOOL isUIColor = [[NSString stringWithUTF8String:propertyAttrs] containsString:@"UIColor"];
-      _borderColor = rctView.borderColor ? (isUIColor ? (UIColor*) rctView.borderColor : [UIColor colorWithCGColor:(CGColorRef) rctView.borderColor]) : [UIColor clearColor];
-      
-    }
-#ifdef RCT_NEW_ARCH_ENABLED
-    else if ([NSStringFromClass(view.class) isEqualToString:@"RCTViewComponentView"]) {
-      // Fabric views are not RCTView subclasses and don't expose RCTViewProps
-      // here; read fill + border + per-corner radii from the view/layer instead.
-      // Without this, <View>/<Image> shared elements animate with a uniform
-      // radius AND — critically — no background, so the flying clone is blank.
-      _backgroundColor = view.backgroundColor
-        ? view.backgroundColor
-        : (layer.backgroundColor ? [UIColor colorWithCGColor:layer.backgroundColor] : [UIColor clearColor]);
-      _borderColor = layer.borderColor ? [UIColor colorWithCGColor:layer.borderColor] : [UIColor clearColor];
-      _borderWidth = layer.borderWidth >= 0.0f ? layer.borderWidth : 0.0f;
-      _cornerRadii = [RNSharedElementCornerRadii new];
-      CGFloat radius = layer.cornerRadius;
-      CACornerMask corners = layer.maskedCorners;
-      CACornerMask allCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
-      if (corners == 0 || corners == allCorners) {
-        [_cornerRadii setRadius:radius corner:RNSharedElementCornerAll];
-      } else {
-        [_cornerRadii setRadius:(corners & kCALayerMinXMinYCorner) ? radius : 0.0f corner:RNSharedElementCornerTopLeft];
-        [_cornerRadii setRadius:(corners & kCALayerMaxXMinYCorner) ? radius : 0.0f corner:RNSharedElementCornerTopRight];
-        [_cornerRadii setRadius:(corners & kCALayerMinXMaxYCorner) ? radius : 0.0f corner:RNSharedElementCornerBottomLeft];
-        [_cornerRadii setRadius:(corners & kCALayerMaxXMaxYCorner) ? radius : 0.0f corner:RNSharedElementCornerBottomRight];
+      if (rctView.backgroundColor != nil) {
+        _backgroundColor = rctView.backgroundColor;
       }
-    }
-#endif
-    else {
-      _cornerRadii = [RNSharedElementCornerRadii new];
-      [_cornerRadii setRadius:layer.cornerRadius corner:RNSharedElementCornerAll];
+      _borderColor = rctView.borderColor ?: [UIColor clearColor];
+      _borderStyle = rctView.borderStyle == RCTBorderStyleUnset
+        ? RCTBorderStyleSolid
+        : rctView.borderStyle;
     }
   }
-  
+
   return self;
+}
+
+- (void)applyStyleConfig:(NSDictionary<NSString*, id>*)config
+{
+  if (config.count == 0) return;
+
+  id backgroundColor = config[@"backgroundColor"];
+  if (backgroundColor != nil && backgroundColor != NSNull.null) {
+    UIColor* color = [RCTConvert UIColor:backgroundColor];
+    if (color != nil) _backgroundColor = color;
+  }
+  id borderColor = config[@"borderColor"];
+  if (borderColor != nil && borderColor != NSNull.null) {
+    UIColor* color = [RCTConvert UIColor:borderColor];
+    if (color != nil) _borderColor = color;
+  }
+  id shadowColor = config[@"shadowColor"];
+  if (shadowColor != nil && shadowColor != NSNull.null) {
+    UIColor* color = [RCTConvert UIColor:shadowColor];
+    if (color != nil) _shadowColor = color;
+  }
+
+  NSNumber* borderWidth = RNSharedElementStyleNumber(config, @"borderWidth");
+  if (borderWidth != nil) _borderWidth = MAX(0.0, borderWidth.doubleValue);
+  NSString* borderStyle = [config[@"borderStyle"] isKindOfClass:[NSString class]]
+    ? config[@"borderStyle"]
+    : nil;
+  if ([borderStyle isEqualToString:@"dotted"]) {
+    _borderStyle = RCTBorderStyleDotted;
+  } else if ([borderStyle isEqualToString:@"dashed"]) {
+    _borderStyle = RCTBorderStyleDashed;
+  } else if ([borderStyle isEqualToString:@"solid"]) {
+    _borderStyle = RCTBorderStyleSolid;
+  }
+  NSNumber* shadowOpacity = RNSharedElementStyleNumber(config, @"shadowOpacity");
+  if (shadowOpacity != nil) _shadowOpacity = MAX(0.0, shadowOpacity.doubleValue);
+  NSNumber* shadowRadius = RNSharedElementStyleNumber(config, @"shadowRadius");
+  if (shadowRadius != nil) _shadowRadius = MAX(0.0, shadowRadius.doubleValue);
+
+  NSDictionary* shadowOffset = [config[@"shadowOffset"] isKindOfClass:[NSDictionary class]]
+    ? config[@"shadowOffset"]
+    : nil;
+  NSNumber* shadowWidth = RNSharedElementStyleNumber(shadowOffset, @"width");
+  NSNumber* shadowHeight = RNSharedElementStyleNumber(shadowOffset, @"height");
+  if (shadowWidth != nil || shadowHeight != nil) {
+    _shadowOffset = CGSizeMake(
+      shadowWidth != nil ? shadowWidth.doubleValue : _shadowOffset.width,
+      shadowHeight != nil ? shadowHeight.doubleValue : _shadowOffset.height
+    );
+  }
+
+  NSString* resizeMode = [config[@"resizeMode"] isKindOfClass:[NSString class]]
+    ? config[@"resizeMode"]
+    : nil;
+  if ([resizeMode isEqualToString:@"cover"]) {
+    _contentMode = UIViewContentModeScaleAspectFill;
+  } else if ([resizeMode isEqualToString:@"contain"]) {
+    _contentMode = UIViewContentModeScaleAspectFit;
+  } else if ([resizeMode isEqualToString:@"center"]) {
+    _contentMode = UIViewContentModeCenter;
+  } else if ([resizeMode isEqualToString:@"stretch"] ||
+             [resizeMode isEqualToString:@"repeat"]) {
+    _contentMode = UIViewContentModeScaleToFill;
+  }
+
+  RNSharedElementApplyConfiguredRadius(config, @"borderRadius", RNSharedElementCornerAll, _cornerRadii);
+  RNSharedElementApplyConfiguredRadius(config, @"borderTopStartRadius", RNSharedElementCornerTopStart, _cornerRadii);
+  RNSharedElementApplyConfiguredRadius(config, @"borderTopEndRadius", RNSharedElementCornerTopEnd, _cornerRadii);
+  RNSharedElementApplyConfiguredRadius(config, @"borderBottomStartRadius", RNSharedElementCornerBottomStart, _cornerRadii);
+  RNSharedElementApplyConfiguredRadius(config, @"borderBottomEndRadius", RNSharedElementCornerBottomEnd, _cornerRadii);
+  RNSharedElementApplyConfiguredRadius(config, @"borderTopLeftRadius", RNSharedElementCornerTopLeft, _cornerRadii);
+  RNSharedElementApplyConfiguredRadius(config, @"borderTopRightRadius", RNSharedElementCornerTopRight, _cornerRadii);
+  RNSharedElementApplyConfiguredRadius(config, @"borderBottomLeftRadius", RNSharedElementCornerBottomLeft, _cornerRadii);
+  RNSharedElementApplyConfiguredRadius(config, @"borderBottomRightRadius", RNSharedElementCornerBottomRight, _cornerRadii);
 }
 
 + (NSString*) stringFromTransform:(CATransform3D) transform {
@@ -157,6 +352,7 @@
   
   style.borderWidth = style1.borderWidth + ((style2.borderWidth - style1.borderWidth) * position);
   style.borderColor = [RNSharedElementStyle getInterpolatedColor:style1.borderColor color2:style2.borderColor position:position];
+  style.borderStyle = style1.borderStyle;
   style.backgroundColor = [RNSharedElementStyle getInterpolatedColor:style1.backgroundColor color2:style2.backgroundColor position:position];
   style.shadowOpacity = style1.shadowOpacity + ((style2.shadowOpacity - style1.shadowOpacity) * position);
   style.shadowRadius = style1.shadowRadius + ((style2.shadowRadius - style1.shadowRadius) * position);

@@ -7,14 +7,33 @@
 #import <React/RCTView.h>
 #import "RNSharedElementNode.h"
 #import "RNSharedElementContent.h"
+#import "RNSharedElementRegistry.h"
 #import "RNSharedElementSnapshotGeometry.h"
 #import <QuartzCore/QuartzCore.h>
+#import <math.h>
+
+#define RNSE_MAX_CAPTURE_PIXELS 4194304.0
 
 @interface RNSharedElementNodeResolvedSource : NSObject
 @property (nonatomic, readonly) UIView* view;
 @property (nonatomic, readonly) BOOL hasChildImageView;
 - (instancetype)initWithView:(UIView*) view hasChildImageView:(BOOL)hasChildImageView;
 @end
+
+@protocol RNSharedElementVisibilityLeasing <NSObject>
+- (void)rnse_acquireVisibilityLease;
+- (void)rnse_releaseVisibilityLease;
+@end
+
+@interface RNSharedElementNodeRequest ()
+@property (nonatomic, weak, readwrite) id token;
+@property (nonatomic, weak) id<RNSharedElementDelegate> delegate;
+@property (nonatomic, assign, getter=isCancelled) BOOL cancelled;
+@end
+
+@implementation RNSharedElementNodeRequest
+@end
+
 @implementation RNSharedElementNodeResolvedSource
 - (instancetype)initWithView:(UIView*) view hasChildImageView:(BOOL)hasChildImageView
 {
@@ -38,9 +57,9 @@
   long _refCount;
   long _hideRefCount;
   
-  NSMutableArray* _contentRequests;
+  NSMutableArray<RNSharedElementNodeRequest*>* _contentRequests;
   
-  NSMutableArray* _styleRequests;
+  NSMutableArray<RNSharedElementNodeRequest*>* _styleRequests;
   
   CADisplayLink* _displayLink;
   
@@ -48,6 +67,7 @@
   RNSharedElementNodeResolvedSource* _resolvedSource;
   __weak UIView* _hiddenView;
   BOOL _hiddenViewWasHidden;
+  NSDictionary<NSString*, id>* _styleConfig;
 }
 
 @synthesize reactTag = _reactTag;
@@ -55,18 +75,44 @@
 
 NSArray* _imageResolvers;
 
+static BOOL RNSharedElementIsReactContainer(UIView* view)
+{
+  static Class fabricViewClass;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    fabricViewClass = NSClassFromString(@"RCTViewComponentView");
+  });
+  return [view isKindOfClass:[RCTView class]] ||
+    (fabricViewClass != Nil && [view isKindOfClass:fabricViewClass]);
+}
+
 static BOOL RNSharedElementCanCaptureChildLayers(UIView* view)
 {
+  BOOL isReactContainer = RNSharedElementIsReactContainer(view);
+  if (!isReactContainer) return NO;
+
   // A parent-owned contents image is not separable from its child hierarchy.
   // Preserve those pixels with the full-layer fallback instead of silently
   // dropping custom drawing while trying to isolate container chrome.
+  NSArray<CALayer *> *sublayers = view.layer.sublayers ?: @[];
   if (view.subviews.count == 0 || view.layer.contents != nil ||
+      view.layer.mask != nil ||
+      sublayers.count != view.subviews.count ||
       !CATransform3DIsIdentity(view.layer.sublayerTransform)) {
     return NO;
   }
-  for (UIView* subview in view.subviews) {
-    CALayer* childLayer = subview.layer;
-    if (childLayer.superlayer != view.layer || !CATransform3DIsAffine(childLayer.transform)) {
+  for (CALayer *childLayer in sublayers) {
+    BOOL belongsToSubview = NO;
+    for (UIView *subview in view.subviews) {
+      if (subview.layer == childLayer) {
+        belongsToSubview = YES;
+        break;
+      }
+    }
+    BOOL hasShadow = childLayer.shadowColor != nil &&
+      childLayer.shadowOpacity * CGColorGetAlpha(childLayer.shadowColor) > 0;
+    if (!belongsToSubview || hasShadow || childLayer.zPosition != 0.0f ||
+        !CATransform3DIsAffine(childLayer.transform)) {
       return NO;
     }
   }
@@ -75,8 +121,9 @@ static BOOL RNSharedElementCanCaptureChildLayers(UIView* view)
 
 static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
 {
-  for (UIView* subview in view.subviews) {
-    CALayer* childLayer = subview.layer;
+  // The layer array is the compositor's drawing order. Capture that order
+  // rather than assuming React's subview array has not been reordered.
+  for (CALayer *childLayer in view.layer.sublayers) {
     if (childLayer.hidden || childLayer.opacity == 0.0f) continue;
 
     CGAffineTransform transform = RNSharedElementLayerToParentTransform(
@@ -92,12 +139,132 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
   }
 }
 
+static BOOL RNSharedElementHasOpaqueFill(UIView *view)
+{
+  CALayer *layer = view.layer;
+  CGColorRef backgroundColor = layer.backgroundColor;
+  // Rounded corners are clipped again by the transition-owned corner mask, so
+  // an opaque fill is sufficient inside that shape. A custom mask may contain
+  // arbitrary holes and therefore cannot use the opaque dissolve fast path.
+  return layer.mask == nil && backgroundColor != nil &&
+    CGColorGetAlpha(backgroundColor) >= (1.0f - CGFLOAT_EPSILON);
+}
+
+static BOOL RNSharedElementLayerHasUnrepresentedImageEffects(CALayer *layer)
+{
+  return layer.mask != nil || layer.compositingFilter != nil ||
+    layer.filters.count > 0 || layer.backgroundFilters.count > 0;
+}
+
+static BOOL RNSharedElementNestedImageViewIsNeutral(UIView *view)
+{
+  CALayer *layer = view.layer;
+  // UIImageView always confines its contents to its own layer bounds; React
+  // explicitly enables clipsToBounds on its otherwise-neutral Fabric image
+  // leaf. That rectangular clip is reproduced by the raw clone.
+  BOOL hasUnrepresentedClip =
+    (view.clipsToBounds || layer.masksToBounds) &&
+    ![view isKindOfClass:[UIImageView class]];
+  BOOL hasBackground = layer.backgroundColor != nil &&
+    CGColorGetAlpha(layer.backgroundColor) > 0.0f;
+  BOOL hasBorder = layer.borderWidth > 0.0f && layer.borderColor != nil &&
+    CGColorGetAlpha(layer.borderColor) > 0.0f;
+  BOOL hasShadow = layer.shadowColor != nil &&
+    layer.shadowOpacity * CGColorGetAlpha(layer.shadowColor) > 0.0f;
+  return !view.hidden && fabs(layer.opacity - 1.0f) <= CGFLOAT_EPSILON &&
+    CATransform3DIsIdentity(layer.transform) &&
+    CATransform3DIsIdentity(layer.sublayerTransform) &&
+    !hasUnrepresentedClip &&
+    layer.cornerRadius <= CGFLOAT_EPSILON &&
+    !hasBackground && !hasBorder && !hasShadow;
+}
+
+static BOOL RNSharedElementCanUseRawImage(
+  UIView *resolvedView,
+  UIImageView *imageView,
+  NSDictionary<NSString *, id> *styleConfig)
+{
+  UIImage *image = imageView.image;
+  if (image == nil || imageView.hidden ||
+      imageView.highlighted || imageView.highlightedImage != nil ||
+      imageView.isAnimating || imageView.animationImages.count > 0 ||
+      imageView.highlightedAnimationImages.count > 0 ||
+      image.renderingMode == UIImageRenderingModeAlwaysTemplate ||
+      [styleConfig[@"resizeMode"] isEqual:@"repeat"]) {
+    return NO;
+  }
+  if (@available(iOS 13.0, *)) {
+    // Symbol/template rendering depends on the mounted view's tint and symbol
+    // configuration; assigning the UIImage to a fresh clone is not equivalent.
+    if (image.isSymbolImage || imageView.preferredSymbolConfiguration != nil) {
+      return NO;
+    }
+  }
+
+  // The resolved root's ordinary alpha/transform/corners are represented by
+  // RNSharedElementStyle. Effects on a nested image path are not, so a raw
+  // UIImage is safe only when every intermediate view is visually neutral.
+  for (UIView *candidate = imageView; candidate != nil; candidate = candidate.superview) {
+    if (candidate.maskView != nil ||
+        RNSharedElementLayerHasUnrepresentedImageEffects(candidate.layer)) {
+      return NO;
+    }
+    if (candidate == resolvedView) return YES;
+    if (!RNSharedElementNestedImageViewIsNeutral(candidate)) return NO;
+  }
+  return NO;
+}
+
+static CGFloat RNSharedElementCaptureScale(CGRect bounds, CGFloat preferredScale)
+{
+  CGFloat pointPixels = MAX(0.0f, bounds.size.width) *
+    MAX(0.0f, bounds.size.height);
+  if (pointPixels <= 0.0f || preferredScale <= 0.0f) return preferredScale;
+  double preferredPixels = pointPixels * preferredScale * preferredScale;
+  if (preferredPixels <= RNSE_MAX_CAPTURE_PIXELS) return preferredScale;
+  return (CGFloat)sqrt(RNSE_MAX_CAPTURE_PIXELS / pointPixels);
+}
+
+static void RNSharedElementRenderLayerWithoutRootOpacity(
+  CALayer *layer,
+  CGContextRef context)
+{
+  float rootOpacity = layer.opacity;
+  if (rootOpacity == 1.0f) {
+    [layer renderInContext:context];
+    return;
+  }
+
+  // renderInContext bakes the root layer opacity into every captured pixel,
+  // while the transition surface applies interpolated endpoint opacity. Make
+  // the immutable raster opacity-neutral without changing UIView.alpha or
+  // committing an intermediate model value to the render server. Core
+  // Animation coalesces both writes in this disabled transaction; @finally
+  // guarantees exact restoration even if a custom layer raises an exception.
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  @try {
+    layer.opacity = 1.0f;
+    [layer renderInContext:context];
+  } @finally {
+    layer.opacity = rootOpacity;
+    [CATransaction commit];
+  }
+}
+
 + (void) setImageResolvers:(NSArray*) imageResolvers
 {
   _imageResolvers = imageResolvers;
 }
 
 - (instancetype)initWithKey:(RNSharedElementNodeKey *)nodeKey view:(UIView*)view
+{
+  return [self initWithKey:nodeKey view:view styleConfig:nil];
+}
+
+- (instancetype)initWithKey:(RNSharedElementNodeKey*)nodeKey
+                        view:(UIView*)view
+                 styleConfig:(NSDictionary<NSString*, id>*)styleConfig
 {
   if ((self = [super init])) {
     _nodeKey = nodeKey;
@@ -111,11 +278,19 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
     _displayLink = nil;
     _hiddenView = nil;
     _hiddenViewWasHidden = NO;
+    _styleConfig = [styleConfig copy];
     _resolvedSource = [RNSharedElementNodeResolvedSource sourceWithView:nil];
     [self updateResolvedSource:YES];
     if (_isParent) [self addStyleObservers:_sourceView];
   }
   return self;
+}
+
+- (void)updateStyleConfig:(NSDictionary<NSString*, id>*)styleConfig
+{
+  if (_styleConfig == styleConfig || [_styleConfig isEqualToDictionary:styleConfig]) return;
+  _styleConfig = [styleConfig copy];
+  if (_styleRequests != nil) [self updateStyle];
 }
 
 - (UIView*) view
@@ -162,21 +337,42 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
   return _isParent ? _sourceView : _resolvedSource.view;
 }
 
+- (BOOL)isExactSourceAttached
+{
+  UIView *sourceView = _sourceView;
+  if (sourceView == nil || sourceView.window == nil) return NO;
+  if (_nodeKey.mountGeneration <= 0) return YES;
+  RNSharedElementRegistry *registry =
+    [RNSharedElementRegistry registryForView:sourceView create:NO];
+  return [registry resolveSurfaceId:_nodeKey.surfaceId
+                                tag:_nodeKey.reactTag
+                         generation:_nodeKey.mountGeneration] == sourceView;
+}
+
 - (void)acquireVisibilityLease
 {
+  if (![self isExactSourceAttached]) return;
   UIView* visibilityView = [self visibilityView];
   if (_hiddenView == visibilityView) return;
   [self releaseVisibilityLease];
   if (visibilityView == nil) return;
   _hiddenView = visibilityView;
   _hiddenViewWasHidden = visibilityView.hidden;
-  visibilityView.hidden = YES;
+  if ([visibilityView respondsToSelector:@selector(rnse_acquireVisibilityLease)]) {
+    [(id<RNSharedElementVisibilityLeasing>)visibilityView rnse_acquireVisibilityLease];
+  } else {
+    visibilityView.hidden = YES;
+  }
 }
 
 - (void)releaseVisibilityLease
 {
   UIView* hiddenView = _hiddenView;
-  if (hiddenView != nil) hiddenView.hidden = _hiddenViewWasHidden;
+  if ([hiddenView respondsToSelector:@selector(rnse_releaseVisibilityLease)]) {
+    [(id<RNSharedElementVisibilityLeasing>)hiddenView rnse_releaseVisibilityLease];
+  } else if (hiddenView != nil) {
+    hiddenView.hidden = _hiddenViewWasHidden;
+  }
   _hiddenView = nil;
   _hiddenViewWasHidden = NO;
 }
@@ -202,7 +398,7 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
       CGFloat borderWidth = -1.0f;
       if ([view isKindOfClass:[RCTView class]]) {
         borderWidth = ((RCTView*) view).borderWidth;
-      } else if ([NSStringFromClass(view.class) isEqualToString:@"RCTViewComponentView"]) {
+      } else if (RNSharedElementIsReactContainer(view)) {
         // Fabric views are not RCTView subclasses; the border lives on the layer.
         borderWidth = view.layer.borderWidth;
       }
@@ -284,7 +480,7 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
   if (_refCount == 0) {
     [self releaseVisibilityLease];
     if (_displayLink != nil) {
-      [_displayLink removeFromRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
+      [_displayLink removeFromRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
       _displayLink = nil;
     }
     [self updateResolvedSource:NO];
@@ -311,12 +507,17 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
   return _hideRefCount;
 }
 
-- (void) requestContent:(__weak id <RNSharedElementDelegate>) delegate
+- (RNSharedElementNodeRequest*)requestContent:(id<RNSharedElementDelegate>)delegate
+                                        token:(id)token
 {
   if (_contentRequests == nil) _contentRequests = [[NSMutableArray alloc]init];
-  [_contentRequests addObject:delegate];
+  RNSharedElementNodeRequest* request = [RNSharedElementNodeRequest new];
+  request.delegate = delegate;
+  request.token = token;
+  [_contentRequests addObject:request];
   
   [self updateContent];
+  return request;
 }
 
 - (void) updateContent
@@ -324,6 +525,7 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
   // Bail before resolving when no content request is pending, so an idle
   // bounds/frame/image KVO callback doesn't trigger a resolve walk + alloc.
   if (_contentRequests == nil) return;
+  if (![self isExactSourceAttached]) return [self updateRetryLoop];
   // Update the resolved source
   [self updateResolvedSource:YES];
   RNSharedElementNodeResolvedSource* resolvedSource = _resolvedSource;
@@ -334,25 +536,32 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
   CGRect bounds = view.bounds;
   CGRect frame = contentView.frame;
   if (!bounds.size.width || !bounds.size.height) {
-    return;
+    // Fabric can resolve the exact native source before its first non-zero
+    // layout. Keep the pending request on the bounded display-link retry path;
+    // otherwise bounds KVO updates style only and content silently times out.
+    return [self updateRetryLoop];
   }
   
   // Obtain snapshot content
   RNSharedElementContent* content;
-  if ([RNSharedElementContent isKindOfImageView:contentView]) {
+  if ([RNSharedElementContent isKindOfImageView:contentView] &&
+      RNSharedElementCanUseRawImage(
+        view,
+        [RNSharedElementContent imageViewFromView:contentView],
+        _styleConfig)) {
     UIImageView* imageView = [RNSharedElementContent imageViewFromView:contentView];
     UIImage* image = imageView.image;
     UIEdgeInsets imageInsets = UIEdgeInsetsZero;
     if (contentView != view) {
-      imageInsets.left = frame.origin.x;
-      imageInsets.top = frame.origin.y;
-      imageInsets.right = bounds.size.width - frame.size.width - frame.origin.x;
-      imageInsets.bottom = bounds.size.height - frame.size.height - frame.origin.y;
+      CGRect imageFrame = [contentView.superview convertRect:frame toView:view];
+      imageInsets.left = imageFrame.origin.x;
+      imageInsets.top = imageFrame.origin.y;
+      imageInsets.right = bounds.size.width - CGRectGetMaxX(imageFrame);
+      imageInsets.bottom = bounds.size.height - CGRectGetMaxY(imageFrame);
     }
     content = [[RNSharedElementContent alloc]initWithData:image type:RNSharedElementContentTypeRawImage insets:imageInsets];
   }
-  else if (([NSStringFromClass(view.class) isEqualToString:@"RCTView"] ||
-            [NSStringFromClass(view.class) isEqualToString:@"RCTViewComponentView"]) &&
+  else if (RNSharedElementIsReactContainer(view) &&
            !view.subviews.count && !view.layer.sublayers.count) {
     // Style-only dummy: ONLY when the layer tree is empty too. Fabric renders
     // some children (e.g. text) as sublayers rather than subviews, so a
@@ -379,6 +588,10 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
     BOOL capturesChildLayers = RNSharedElementCanCaptureChildLayers(view);
     UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
     format.opaque = NO;
+    // Four million ARGB pixels is a 16 MiB immutable endpoint. Preserve native
+    // scale for normal phone surfaces, but bound oversized tablets/custom views
+    // instead of allowing one capture to allocate unbounded bitmap memory.
+    format.scale = RNSharedElementCaptureScale(bounds, format.scale);
     UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
     UIImage* image = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull rendererContext) {
       if (capturesChildLayers) {
@@ -388,7 +601,10 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
         // glyphs and private layers included) with no render-server round-trip.
         // drawViewHierarchyInRect:NO returns blank images for Fabric component
         // views (and :YES causes on-screen artifacts — original upstream note).
-        [layer renderInContext:rendererContext.CGContext];
+        RNSharedElementRenderLayerWithoutRootOpacity(
+          layer,
+          rendererContext.CGContext
+        );
       }
     }];
 
@@ -396,7 +612,8 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
       initWithData:image
       type:RNSharedElementContentTypeSnapshotImage
       insets:UIEdgeInsetsZero
-      includesChrome:!capturesChildLayers];
+      includesChrome:!capturesChildLayers
+      opaque:!capturesChildLayers && RNSharedElementHasOpaqueFill(view)];
   }
   
   // If the content could not be obtained, then try again later
@@ -405,22 +622,29 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
   }
   // NSLog(@"Content fetched: %@, size: %@", content, NSStringFromCGSize(bounds.size));
   
-  NSArray* delegates = _contentRequests;
+  NSArray<RNSharedElementNodeRequest*>* requests = _contentRequests;
   _contentRequests = nil;
   [self updateRetryLoop];
-  for (__weak id <RNSharedElementDelegate> delegate in delegates) {
-    if (delegate != nil) {
-      [delegate didLoadContent:content node:self];
+  for (RNSharedElementNodeRequest* request in requests) {
+    id<RNSharedElementDelegate> delegate = request.delegate;
+    if (!request.isCancelled && delegate != nil && request.token != nil) {
+      [delegate didLoadContent:content node:self request:request];
     }
+    request.cancelled = YES;
   }
 }
 
-- (void) requestStyle:(__weak id <RNSharedElementDelegate>) delegate
+- (RNSharedElementNodeRequest*)requestStyle:(id<RNSharedElementDelegate>)delegate
+                                      token:(id)token
 {
   if (_styleRequests == nil) _styleRequests = [[NSMutableArray alloc]init];
-  [_styleRequests addObject:delegate];
+  RNSharedElementNodeRequest* request = [RNSharedElementNodeRequest new];
+  request.delegate = delegate;
+  request.token = token;
+  [_styleRequests addObject:request];
   
   [self updateStyle];
+  return request;
 }
 
 - (void) updateStyle
@@ -428,6 +652,7 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
   // Bail before resolving when no style request is pending, so an idle
   // bounds/frame KVO callback doesn't trigger a resolve walk + alloc.
   if (_styleRequests == nil) return;
+  if (![self isExactSourceAttached]) return [self updateRetryLoop];
   [self updateResolvedSource:YES];
   RNSharedElementNodeResolvedSource* resolvedSource = _resolvedSource;
   UIView* view = resolvedSource.view;
@@ -444,36 +669,36 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
   if (CGRectIsEmpty(layout)) return;
   
   // Create style
-  RNSharedElementStyle* style = [[RNSharedElementStyle alloc]initWithView:view];
+  RNSharedElementStyle* style = [[RNSharedElementStyle alloc]
+    initWithView:view
+    styleConfig:_styleConfig];
   style.layout = layout;
   if ([RNSharedElementContent isKindOfImageView:contentView]) {
     UIImageView* imageView = [RNSharedElementContent imageViewFromView:contentView];
     style.contentMode = imageView.contentMode;
-  } else {
-    style.contentMode = view.contentMode;
   }
   /* NSLog(@"Style fetched, window: %@, alpha: %f, hidden: %@, parent: %@, layout: %@, realSize: %@, opacity: %lf, transform: %@, borderWidth: %lf, contentMode: %ld", view.window, view.alpha, @(view.hidden), @(_isParent), NSStringFromCGRect(layout), NSStringFromCGSize(style.size), style.opacity, [RNSharedElementStyle stringFromTransform:style.transform], style.borderWidth, style.contentMode); */
   
-  NSArray* delegates = _styleRequests;
+  NSArray<RNSharedElementNodeRequest*>* requests = _styleRequests;
   _styleRequests = nil;
   [self updateRetryLoop];
-  for (__weak id <RNSharedElementDelegate> delegate in delegates) {
-    if (delegate != nil) {
-      [delegate didLoadStyle:style node:self];
+  for (RNSharedElementNodeRequest* request in requests) {
+    id<RNSharedElementDelegate> delegate = request.delegate;
+    if (!request.isCancelled && delegate != nil && request.token != nil) {
+      [delegate didLoadStyle:style node:self request:request];
     }
+    request.cancelled = YES;
   }
 }
 
-- (void) cancelRequests:(id <RNSharedElementDelegate>) delegate
+- (void)cancelRequest:(RNSharedElementNodeRequest*)request
 {
-  if (_styleRequests != nil) {
-    [_styleRequests removeObject:delegate];
-    if (_styleRequests.count == 0) _styleRequests = nil;
-  }
-  if (_contentRequests != nil) {
-    [_contentRequests removeObject:delegate];
-    if (_contentRequests.count == 0) _contentRequests = nil;
-  }
+  if (request == nil) return;
+  request.cancelled = YES;
+  [_styleRequests removeObjectIdenticalTo:request];
+  [_contentRequests removeObjectIdenticalTo:request];
+  if (_styleRequests.count == 0) _styleRequests = nil;
+  if (_contentRequests.count == 0) _contentRequests = nil;
   // Nil-ing out the now-empty arrays lets updateRetryLoop tear down the
   // CADisplayLink after a cancel/unmount instead of firing idle frames forever.
   [self updateRetryLoop];
@@ -484,9 +709,9 @@ static void RNSharedElementRenderChildLayers(UIView* view, CGContextRef context)
   BOOL shouldRun = _styleRequests != nil || _contentRequests != nil;
   if (shouldRun && _displayLink == nil) {
     _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(onDisplayLinkUpdate:)];
-    [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
+    [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
   } else if (!shouldRun && _displayLink != nil) {
-    [_displayLink removeFromRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
+    [_displayLink removeFromRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     _displayLink = nil;
   }
 }

@@ -14,11 +14,23 @@ static CGFloat RNSharedElementDefaultIfNegativeTo(CGFloat defaultValue, CGFloat 
 
 #define RADII_COUNT 9
 
+static NSArray<NSNumber *> *RNSharedElementDottedPattern;
+static NSArray<NSNumber *> *RNSharedElementDashedPattern;
+
 @implementation RNSharedElementCornerRadii {
   CGFloat _radii[RADII_COUNT];
   BOOL _invalidated;
   CGRect _cachedBounds;
   RCTCornerRadii _cachedRadii;
+}
+
++ (void)initialize
+{
+  if (self != [RNSharedElementCornerRadii class]) return;
+  // Dash arrays are immutable renderer constants. The progress path only
+  // switches references; it never allocates NSNumber/NSArray instances.
+  RNSharedElementDottedPattern = @[@0, @2];
+  RNSharedElementDashedPattern = @[@3, @3];
 }
 
 - (instancetype)init
@@ -98,6 +110,78 @@ static CGFloat RNSharedElementDefaultIfNegativeTo(CGFloat defaultValue, CGFloat 
   
   if (layer.cornerRadius != cornerRadius) layer.cornerRadius = cornerRadius;
   if (layer.mask != mask) layer.mask = mask;
+}
+
+- (void)updateBorderStrokeForLayer:(CAShapeLayer *)shapeLayer
+                            bounds:(CGRect)bounds
+                             width:(CGFloat)width
+                             color:(UIColor *)color
+                             style:(RCTBorderStyle)style
+{
+  switch (style) {
+    case RCTBorderStyleDotted:
+      if (![shapeLayer.lineDashPattern isEqualToArray:RNSharedElementDottedPattern]) {
+        shapeLayer.lineDashPattern = RNSharedElementDottedPattern;
+      }
+      if (shapeLayer.lineCap != kCALineCapRound) {
+        shapeLayer.lineCap = kCALineCapRound;
+      }
+      break;
+    case RCTBorderStyleDashed:
+      if (![shapeLayer.lineDashPattern isEqualToArray:RNSharedElementDashedPattern]) {
+        shapeLayer.lineDashPattern = RNSharedElementDashedPattern;
+      }
+      if (shapeLayer.lineCap != kCALineCapButt) {
+        shapeLayer.lineCap = kCALineCapButt;
+      }
+      break;
+    case RCTBorderStyleUnset:
+    case RCTBorderStyleSolid:
+      if (shapeLayer.lineDashPattern != nil) shapeLayer.lineDashPattern = nil;
+      if (shapeLayer.lineCap != kCALineCapButt) {
+        shapeLayer.lineCap = kCALineCapButt;
+      }
+      break;
+  }
+
+  CGFloat effectiveWidth = MIN(
+    MAX(0.0f, width),
+    MIN(bounds.size.width, bounds.size.height)
+  );
+  if (effectiveWidth <= CGFLOAT_EPSILON ||
+      color == nil || CGColorGetAlpha(color.CGColor) <= CGFLOAT_EPSILON ||
+      CGRectIsEmpty(bounds)) {
+    shapeLayer.path = nil;
+    shapeLayer.lineWidth = 0.0f;
+    shapeLayer.strokeColor = UIColor.clearColor.CGColor;
+    return;
+  }
+
+  // CAShapeLayer centers its stroke on the path. Inset both the path and its
+  // per-corner radii by half the width so the outer and inner curves exactly
+  // match the CSS border box instead of masking half a CALayer border away.
+  CGFloat halfWidth = effectiveWidth / 2.0f;
+  UIEdgeInsets strokeInsets = UIEdgeInsetsMake(
+    halfWidth,
+    halfWidth,
+    halfWidth,
+    halfWidth
+  );
+  CGRect pathBounds = UIEdgeInsetsInsetRect(bounds, strokeInsets);
+  RCTCornerInsets cornerInsets = RCTGetCornerInsets(
+    [self radiiForBounds:bounds],
+    strokeInsets
+  );
+  CGPathRef path = RCTPathCreateWithRoundedRect(
+    pathBounds,
+    cornerInsets,
+    NULL,
+    NO
+  );
+  shapeLayer.path = path;
+  CGPathRelease(path);
+  shapeLayer.lineWidth = effectiveWidth;
+  shapeLayer.strokeColor = color.CGColor;
 }
 
 - (void)updateShadowPathForLayer:(CALayer *)layer bounds:(CGRect)bounds

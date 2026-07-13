@@ -1,418 +1,203 @@
 package com.ijzerenhein.sharedelement;
 
-// import android.util.Log;
-import android.view.View;
-import android.graphics.Rect;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.DashPathEffect;
+import android.graphics.Outline;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PathEffect;
+import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
-import android.graphics.Canvas;
-import android.graphics.Path;
-import android.graphics.Bitmap;
-import android.graphics.RectF;
-import android.graphics.Paint;
-import android.graphics.Outline;
-import android.graphics.PixelFormat;
-import android.graphics.ColorFilter;
-import android.graphics.Matrix;
-import android.widget.ImageView;
 
-import com.facebook.react.views.image.ReactImageView;
-import com.facebook.react.views.view.ReactViewGroup;
-import com.facebook.react.uimanager.BackgroundStyleApplicator;
 import com.facebook.react.uimanager.ThemedReactContext;
-import com.facebook.react.uimanager.LengthPercentage;
-import com.facebook.react.uimanager.PixelUtil;
-import com.facebook.react.uimanager.LengthPercentageType;
-import com.facebook.react.uimanager.style.BorderRadiusProp;
-import com.facebook.react.uimanager.style.LogicalEdge;
-import com.facebook.react.uimanager.style.BorderStyle;
 
-import com.facebook.drawee.generic.GenericDraweeHierarchy;
-import com.facebook.drawee.drawable.ScalingUtils.ScaleType;
-import com.facebook.drawee.generic.RoundingParams;
-
-class RNSharedElementDrawable extends Drawable {
+/** Allocation-stable drawing primitives for immutable pixels and one shared chrome plane. */
+final class RNSharedElementDrawable extends Drawable {
   enum ViewType {
-    NONE("none"),
-    REACTIMAGEVIEW("image"),
-    IMAGEVIEW("image"),
-    PLAIN("view"),
-    GENERIC("generic");
-
-    private final String value;
-
-    ViewType(final String newValue) {
-      value = newValue;
-    }
-
-    public String getValue() {
-      return value;
-    }
+    NONE,
+    IMAGE,
+    PLAIN,
+    GENERIC
   }
 
-  // static final private String LOG_TAG = "RNSharedElementDrawable";
+  private final Paint mContentPaint =
+          new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+  private final Paint mChromePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Path mChromePath = new Path();
+  private final Path mOutlinePath = new Path();
+  private final RectF mContainerRect = new RectF();
+  private final RectF mContentRect = new RectF();
+  private final RectF mBorderRect = new RectF();
+  private final float[] mCornerRadii = new float[8];
+  private final PathEffect mDashedEffect;
+  private final PathEffect mDottedEffect;
 
-  private ThemedReactContext mContext = null;
-  private View mView = null;
-  private RNSharedElementContent mContent = null;
-  private RNSharedElementStyle mStyle = null;
-  private ViewType mViewType = ViewType.NONE;
-  private float mPosition = 0;
+  private RNSharedElementContent mContent;
+  private RNSharedElementStyle mStyle;
   private int mAlpha = 255;
-  private Path mPathForBorderRadiusOutline = null;
-  private Path mContentClipPath = null;
-  private final RectF mContentRectF = new RectF();
-  private Bitmap mContentBitmap = null;
-  private View mContentBitmapView = null;
-  private final Paint mContentPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+  private boolean mDrawContent;
+  private boolean mDrawChrome;
 
-  public RNSharedElementDrawable(ThemedReactContext context) {
-    mContext = context;
-    mView = new View(context);
+  RNSharedElementDrawable(ThemedReactContext context) {
+    float density = context.getResources().getDisplayMetrics().density;
+    mDashedEffect = new DashPathEffect(new float[]{6.0f * density, 4.0f * density}, 0.0f);
+    mDottedEffect = new DashPathEffect(new float[]{0.0f, 3.0f * density}, 0.0f);
   }
 
-  RNSharedElementStyle getStyle() {
-    return mStyle;
-  }
-
-  RNSharedElementContent getContent() {
-    return mContent;
-  }
-
-  float getPosition() {
-    return mPosition;
-  }
-
-  ViewType update(
+  ViewType updateContent(
           RNSharedElementContent content,
+          RectF contentRect) {
+    mContent = content;
+    mContentRect.set(contentRect);
+    mDrawContent = true;
+    mDrawChrome = false;
+    invalidateSelf();
+    return getViewType(content);
+  }
+
+  void updateChrome(
           RNSharedElementStyle style,
-          float position
-  ) {
-    boolean invalidated = false;
-
-    // Update content
-    if (mContent != content) {
-      mContent = content;
-      invalidated = true;
-    }
-
-    // Update view-type
-    ViewType viewType = (mContent != null) ? RNSharedElementDrawable.getViewType(mContent.view, style) : ViewType.NONE;
-    if (mViewType != viewType) {
-      mViewType = viewType;
-      invalidated = true;
-    }
-
-    // Update & check style changes
-    if ((mStyle != null) && (style != null) && !invalidated) {
-      switch (viewType) {
-        case REACTIMAGEVIEW:
-        case IMAGEVIEW:
-          //Log.d(LOG_TAG, "drawableChanged, viewType: " + viewType + ", changes: " + mStyle.compare(style));
-          invalidated = (mStyle.compare(style) &
-                  (RNSharedElementStyle.PROP_BORDER
-                          | RNSharedElementStyle.PROP_BACKGROUND_COLOR
-                          | RNSharedElementStyle.PROP_SCALETYPE)) != 0;
-          break;
-        case PLAIN:
-          //Log.d(LOG_TAG, "drawableChanged, viewType: " + viewType + ", changes: " + mStyle.compare(style));
-          invalidated = (mStyle.compare(style) &
-                  (RNSharedElementStyle.PROP_BORDER
-                          | RNSharedElementStyle.PROP_BACKGROUND_COLOR)) != 0;
-          break;
-        case GENERIC:
-          invalidated = (mStyle.compare(style) &
-                  (RNSharedElementStyle.PROP_BORDER
-                          | RNSharedElementStyle.PROP_BACKGROUND_COLOR)) != 0;
-          break;
-      }
-    }
+          RectF containerRect,
+          float alpha) {
     mStyle = style;
+    mContainerRect.set(containerRect);
+    mDrawContent = false;
+    mDrawChrome = true;
+    setAlpha(Math.round(Math.max(0.0f, Math.min(1.0f, alpha)) * 255.0f));
+  }
 
-    // Update position
-    mPosition = position;
+  void clearContent() {
+    mContent = null;
+    mStyle = null;
+    mDrawContent = false;
+    mDrawChrome = false;
+    invalidateSelf();
+  }
 
-    // Invalidate if necessary
-    if (invalidated) {
-      invalidateSelf();
+  static ViewType getViewType(RNSharedElementContent content) {
+    if (content == null) return ViewType.NONE;
+    switch (content.metadata.kind) {
+      case RAW_IMAGE:
+      case SNAPSHOT_IMAGE:
+        return ViewType.IMAGE;
+      case PLAIN:
+        return ViewType.PLAIN;
+      case SNAPSHOT_VIEW:
+        return ViewType.GENERIC;
+      case NONE:
+      default:
+        return ViewType.NONE;
     }
+  }
 
-    return viewType;
+  @Override
+  public void draw(Canvas canvas) {
+    if (mDrawChrome && mStyle != null) drawBackground(canvas);
+    if (mDrawContent && mContent != null) drawCapturedPixels(canvas);
+    if (mDrawChrome && mStyle != null) drawBorder(canvas);
+  }
+
+  void drawBackground(Canvas canvas) {
+    if (mStyle == null || Color.alpha(mStyle.backgroundColor) == 0) return;
+    mChromePaint.setStyle(Paint.Style.FILL);
+    mChromePaint.setColor(applyDrawableAlpha(mStyle.backgroundColor));
+    mChromePaint.setPathEffect(null);
+    updateRoundedPath(mChromePath, mContainerRect, 0.0f);
+    canvas.drawPath(mChromePath, mChromePaint);
+  }
+
+  private void drawCapturedPixels(Canvas canvas) {
+    if (mContent.bitmap == null || mContent.bitmap.isRecycled()) return;
+    mContentPaint.setAlpha(mAlpha);
+    canvas.drawBitmap(mContent.bitmap, null, mContentRect, mContentPaint);
+  }
+
+  void drawBorder(Canvas canvas) {
+    if (mStyle == null) return;
+    float width = mStyle.borderWidth;
+    if (width <= 0.0f || Color.alpha(mStyle.borderColor) == 0) return;
+
+    float inset = width * 0.5f;
+    mBorderRect.set(mContainerRect);
+    mBorderRect.inset(inset, inset);
+    if (mBorderRect.width() <= 0.0f || mBorderRect.height() <= 0.0f) return;
+
+    mChromePaint.setStyle(Paint.Style.STROKE);
+    mChromePaint.setStrokeWidth(width);
+    mChromePaint.setColor(applyDrawableAlpha(mStyle.borderColor));
+    if ("dashed".equals(mStyle.borderStyle)) {
+      mChromePaint.setStrokeCap(Paint.Cap.BUTT);
+      mChromePaint.setPathEffect(mDashedEffect);
+    } else if ("dotted".equals(mStyle.borderStyle)) {
+      mChromePaint.setStrokeCap(Paint.Cap.ROUND);
+      mChromePaint.setPathEffect(mDottedEffect);
+    } else {
+      mChromePaint.setStrokeCap(Paint.Cap.BUTT);
+      mChromePaint.setPathEffect(null);
+    }
+    updateRoundedPath(mChromePath, mBorderRect, inset);
+    canvas.drawPath(mChromePath, mChromePaint);
+  }
+
+  private void updateRoundedPath(Path path, RectF bounds, float radiusInset) {
+    path.reset();
+    mCornerRadii[0] = Math.max(0.0f, mStyle.borderTopLeftRadius - radiusInset);
+    mCornerRadii[1] = mCornerRadii[0];
+    mCornerRadii[2] = Math.max(0.0f, mStyle.borderTopRightRadius - radiusInset);
+    mCornerRadii[3] = mCornerRadii[2];
+    mCornerRadii[4] = Math.max(0.0f, mStyle.borderBottomRightRadius - radiusInset);
+    mCornerRadii[5] = mCornerRadii[4];
+    mCornerRadii[6] = Math.max(0.0f, mStyle.borderBottomLeftRadius - radiusInset);
+    mCornerRadii[7] = mCornerRadii[6];
+    path.addRoundRect(bounds, mCornerRadii, Path.Direction.CW);
+  }
+
+  void updateClipPath(Path path, RectF bounds) {
+    updateRoundedPath(path, bounds, 0.0f);
+  }
+
+  private int applyDrawableAlpha(int color) {
+    return Color.argb(
+            (Color.alpha(color) * mAlpha) / 255,
+            Color.red(color),
+            Color.green(color),
+            Color.blue(color));
+  }
+
+  @Override
+  public void getOutline(Outline outline) {
+    if (mStyle == null) {
+      outline.setRect(getBounds());
+      return;
+    }
+    updateRoundedPath(mOutlinePath, mContainerRect, 0.0f);
+    outline.setConvexPath(mOutlinePath);
   }
 
   @Override
   public int getOpacity() {
-    // This method was deprecated in API level 29.
-    // This method is no longer used in graphics optimizations
     return PixelFormat.TRANSLUCENT;
   }
 
   @Override
-  public void setColorFilter(ColorFilter cf) {
-    // do nothing
+  public void setColorFilter(ColorFilter colorFilter) {
+    mContentPaint.setColorFilter(colorFilter);
+    mChromePaint.setColorFilter(colorFilter);
+    invalidateSelf();
   }
 
   @Override
   public void setAlpha(int alpha) {
-    if (alpha != mAlpha) {
-      mAlpha = alpha;
-    }
+    if (mAlpha == alpha) return;
+    mAlpha = alpha;
+    invalidateSelf();
   }
 
   @Override
   public int getAlpha() {
     return mAlpha;
   }
-
-  /* Android's elevation implementation requires this to be implemented to know where to draw the shadow. */
-  @Override
-  public void getOutline(Outline outline) {
-    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.LOLLIPOP) {
-      super.getOutline(outline);
-      return;
-    }
-    if (mStyle == null) {
-      outline.setRect(getBounds());
-      return;
-    }
-    if ((mStyle.borderTopLeftRadius == 0) &&
-            (mStyle.borderTopRightRadius == 0) &&
-            (mStyle.borderBottomLeftRadius == 0) &&
-            (mStyle.borderBottomRightRadius == 0)) {
-      outline.setRect(getBounds());
-      return;
-    }
-
-    if (mPathForBorderRadiusOutline == null) {
-      mPathForBorderRadiusOutline = new Path();
-    } else {
-      mPathForBorderRadiusOutline.reset();
-    }
-    float extraRadiusForOutline = mStyle.borderWidth / 2f;
-    mPathForBorderRadiusOutline.addRoundRect(
-            new RectF(getBounds()),
-            new float[]{
-                    mStyle.borderTopLeftRadius + extraRadiusForOutline,
-                    mStyle.borderTopLeftRadius + extraRadiusForOutline,
-                    mStyle.borderTopRightRadius + extraRadiusForOutline,
-                    mStyle.borderTopRightRadius + extraRadiusForOutline,
-                    mStyle.borderBottomRightRadius + extraRadiusForOutline,
-                    mStyle.borderBottomRightRadius + extraRadiusForOutline,
-                    mStyle.borderBottomLeftRadius + extraRadiusForOutline,
-                    mStyle.borderBottomLeftRadius + extraRadiusForOutline
-            },
-            Path.Direction.CW
-    );
-    outline.setConvexPath(mPathForBorderRadiusOutline);
-  }
-
-  static ViewType getViewType(View view, RNSharedElementStyle style) {
-    if (view == null) return ViewType.NONE;
-    if (view instanceof ReactImageView) {
-      return ViewType.REACTIMAGEVIEW;
-    } else if (view instanceof ImageView) {
-      return ViewType.IMAGEVIEW;
-    } else if (view instanceof ReactViewGroup) {
-      ReactViewGroup viewGroup = (ReactViewGroup) view;
-      if (viewGroup.getChildCount() == 0) {
-        if (style.isVisible()) {
-          return ViewType.PLAIN;
-        } else {
-          return ViewType.NONE;
-        }
-      }
-    }
-    return ViewType.GENERIC;
-  }
-
-  @Override
-  public void draw(Canvas canvas) {
-    //Log.d(LOG_TAG, "draw, viewType: " + mViewType + ", position: " + mPosition);
-    switch (mViewType) {
-      case REACTIMAGEVIEW:
-        drawReactImageView(canvas);
-        break;
-      case IMAGEVIEW:
-        drawImageView(canvas);
-        break;
-      case PLAIN:
-        drawPlainView(canvas);
-        break;
-      case GENERIC:
-        drawGenericView(canvas);
-        break;
-    }
-  }
-
-  private void drawReactImageView(Canvas canvas) {
-    // TODO FIX IMAGE STRETCH ISSUE WHEN IMAGE DOESN'T FILL
-    // ENTIRE CANVAS
-
-    ReactImageView imageView = (ReactImageView) mContent.view;
-    RNSharedElementStyle style = mStyle;
-    GenericDraweeHierarchy hierarchy = imageView.getHierarchy();
-    Drawable drawable = hierarchy.getTopLevelDrawable();
-    if (drawable == null) return;
-
-    // Backup current props
-    Rect oldBounds = new Rect(drawable.getBounds());
-    ScaleType oldScaleType = hierarchy.getActualImageScaleType();
-    RoundingParams oldRoundingParams = hierarchy.getRoundingParams();
-    Drawable oldBackgroundImage = null; //hierarchy.getBackgroundImage();
-    int oldFadeDuration = hierarchy.getFadeDuration();
-
-    // Configure drawable
-    drawable.setBounds(getBounds());
-    hierarchy.setActualImageScaleType(style.scaleType);
-    RoundingParams roundingParams = new RoundingParams();
-    roundingParams.setBorderColor(style.borderColor);
-    roundingParams.setBorderWidth(style.borderWidth);
-    roundingParams.setRoundingMethod(RoundingParams.RoundingMethod.BITMAP_ONLY);
-    roundingParams.setCornersRadii(
-            style.borderTopLeftRadius,
-            style.borderTopRightRadius,
-            style.borderBottomRightRadius,
-            style.borderBottomLeftRadius
-    );
-    hierarchy.setRoundingParams(roundingParams);
-    hierarchy.setBackgroundImage(null);
-    hierarchy.setFadeDuration(0);
-
-    // Draw!
-    drawable.draw(canvas);
-
-    // Restore props
-    hierarchy.setFadeDuration(oldFadeDuration);
-    hierarchy.setBackgroundImage(oldBackgroundImage);
-    hierarchy.setRoundingParams(oldRoundingParams);
-    hierarchy.setActualImageScaleType(oldScaleType);
-    drawable.setBounds(oldBounds);
-  }
-
-  private void drawImageView(Canvas canvas) {
-    ImageView imageView = (ImageView) mContent.view;
-    RNSharedElementStyle style = mStyle;
-    Drawable drawable = imageView.getDrawable();
-    if (drawable == null) return;
-
-    // Backup current props
-    Rect oldBounds = new Rect(drawable.getBounds());
-
-    // Configure drawable
-    int width = (int) mContent.size.right;
-    int height = (int) mContent.size.bottom;
-    drawable.setBounds(0, 0, width, height);
-    Matrix matrix = new Matrix();
-    style.scaleType.getTransform(matrix, getBounds(), width, height, 0.5f, 0.5f);
-
-    // Draw!
-    int saveCount = canvas.save();
-    canvas.concat(matrix);
-    drawable.draw(canvas);
-    canvas.restoreToCount(saveCount);
-
-    // Restore props
-    drawable.setBounds(oldBounds);
-  }
-
-  private void drawPlainView(Canvas canvas) {
-    RNSharedElementStyle style = mStyle;
-
-    // Update background color
-    BackgroundStyleApplicator.setBackgroundColor(mView, style.backgroundColor);
-
-    // Update border. NOTE: our RNSharedElementStyle stores radii/width in PIXELS
-    // (PixelUtil.toPixelFromDIP when parsed), but BackgroundStyleApplicator's
-    // LengthPercentage(POINT) / setBorderWidth expect density-independent POINTS
-    // and re-multiply by the display density when resolving. Passing pixels here
-    // triple-counts density (e.g. an 86px radius becomes ~258px -> clamped to a
-    // full circle mid-flight). Convert back to points so the drawn radius matches
-    // the interpolated geometry (and the real settled view). Fixes the mid-flight
-    // "circle"/over-rounded corners on Android.
-    BackgroundStyleApplicator.setBorderStyle(mView, BorderStyle.fromString(style.borderStyle));
-    BackgroundStyleApplicator.setBorderColor(mView, LogicalEdge.ALL, style.borderColor);
-    BackgroundStyleApplicator.setBorderWidth(mView, LogicalEdge.ALL, PixelUtil.toDIPFromPixel(style.borderWidth));
-    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_TOP_LEFT_RADIUS, new LengthPercentage(PixelUtil.toDIPFromPixel(style.borderTopLeftRadius), LengthPercentageType.POINT));
-    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_TOP_RIGHT_RADIUS, new LengthPercentage(PixelUtil.toDIPFromPixel(style.borderTopRightRadius), LengthPercentageType.POINT));
-    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_BOTTOM_RIGHT_RADIUS, new LengthPercentage(PixelUtil.toDIPFromPixel(style.borderBottomRightRadius), LengthPercentageType.POINT));
-    BackgroundStyleApplicator.setBorderRadius(mView, BorderRadiusProp.BORDER_BOTTOM_LEFT_RADIUS, new LengthPercentage(PixelUtil.toDIPFromPixel(style.borderBottomLeftRadius), LengthPercentageType.POINT));
-
-    // Draw!
-    Drawable drawable = mView.getBackground();
-    drawable.setBounds(getBounds());
-    drawable.draw(canvas);
-  }
-
-  private void drawGenericView(Canvas canvas) {
-    View view = mContent.view;
-
-    // Cache a content-only rasterization of the source view at its natural
-    // size. The container background/border are suppressed during capture —
-    // the style pass below re-draws those interpolated per frame, so baking
-    // them in would double-render the border and freeze the corner radius.
-    if (((mContentBitmap == null) || (mContentBitmapView != view))
-            && (view.getWidth() > 0) && (view.getHeight() > 0)) {
-      Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
-      Canvas bitmapCanvas = new Canvas(bitmap);
-      Drawable background = view.getBackground();
-      if (background != null) background.setAlpha(0);
-      view.draw(bitmapCanvas);
-      if (background != null) background.setAlpha(255);
-      mContentBitmap = bitmap;
-      mContentBitmapView = view;
-    }
-
-    // Interpolated container style (background, border, corner radius)
-    drawPlainView(canvas);
-
-    // Content scaled into the interpolated bounds, clipped by the interpolated
-    // corner radius (radii are in PIXELS here, matching the canvas space)
-    if (mContentBitmap != null) {
-      RNSharedElementStyle style = mStyle;
-      mContentRectF.set(getBounds());
-      if (mContentClipPath == null) mContentClipPath = new Path();
-      mContentClipPath.reset();
-      mContentClipPath.addRoundRect(
-              mContentRectF,
-              new float[]{
-                      style.borderTopLeftRadius, style.borderTopLeftRadius,
-                      style.borderTopRightRadius, style.borderTopRightRadius,
-                      style.borderBottomRightRadius, style.borderBottomRightRadius,
-                      style.borderBottomLeftRadius, style.borderBottomLeftRadius
-              },
-              Path.Direction.CW
-      );
-      int saveCount = canvas.save();
-      canvas.clipPath(mContentClipPath);
-      canvas.drawBitmap(mContentBitmap, null, mContentRectF, mContentPaint);
-      canvas.restoreToCount(saveCount);
-    }
-  }
-
-  /*private void drawGenericScaledCanvas(Canvas canvas) {
-    View view = mContent.view;
-
-    // Save canvas
-    int saveCount = canvas.save();
-
-    // Adjust scale
-    Rect bounds = getBounds();
-    float scaleX = (float) bounds.width() / (float) view.getWidth();
-    float scaleY = (float) bounds.height() / (float) view.getHeight();
-    float scale = 1;
-    if ((scaleX >= 1) && (scaleY >= 1)) {
-      scaleX = Math.min(scaleX, scaleY);
-      scaleY = scaleX;
-    } else if ((scaleX <= 1) && (scaleY <= 1)) {
-      scaleX = Math.max(scaleX, scaleY);
-      scaleY = scaleX;
-    }
-    canvas.scale(scaleX, scaleY);
-
-    // Draw!
-    view.draw(canvas);
-
-    // Restore canvas
-    canvas.restoreToCount(saveCount);
-  }*/
 }

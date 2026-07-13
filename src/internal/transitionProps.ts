@@ -1,10 +1,6 @@
 import * as React from "react";
-import {
-  Platform,
-  processColor,
-  StyleSheet,
-} from "react-native";
-import type { ImageStyle, StyleProp } from "react-native";
+import { Platform, processColor, StyleSheet } from "react-native";
+import type { ColorValue, ImageStyle, StyleProp } from "react-native";
 
 import type {
   SharedElementAlign,
@@ -55,22 +51,107 @@ type StyleSourceProps = Readonly<{
   resizeMode?: ImageStyle["resizeMode"];
 }>;
 
-function androidNodeStyle(node: SharedElementNode): Record<string, unknown> {
-  const children = node.parentInstance?.props.children;
-  const child = React.Children.toArray(children).find(React.isValidElement) as
-    | React.ReactElement<StyleSourceProps>
-    | undefined;
+const COLOR_KEYS = [
+  "backgroundColor",
+  "borderColor",
+  "shadowColor",
+] as const;
+
+const NUMERIC_KEYS = [
+  "borderWidth",
+  "borderRadius",
+  "borderTopStartRadius",
+  "borderTopEndRadius",
+  "borderBottomStartRadius",
+  "borderBottomEndRadius",
+  "borderTopLeftRadius",
+  "borderTopRightRadius",
+  "borderBottomLeftRadius",
+  "borderBottomRightRadius",
+  "elevation",
+  "shadowOpacity",
+  "shadowRadius",
+] as const;
+
+const BORDER_STYLES = new Set(["solid", "dotted", "dashed"]);
+const RESIZE_MODES = new Set([
+  "cover",
+  "contain",
+  "stretch",
+  "repeat",
+  "center",
+]);
+
+function serializedColor(value: unknown): unknown {
+  try {
+    const color = processColor(value as ColorValue);
+    if (typeof color === "number") {
+      return Number.isFinite(color) ? color : undefined;
+    }
+    if (color == null || typeof color !== "object") {
+      return undefined;
+    }
+
+    // Platform and wide-gamut colors are native-value objects. Round-tripping
+    // guarantees the fallback can cross the JSON bridge without losing them.
+    const json = JSON.stringify(color);
+    if (json == null) {
+      return undefined;
+    }
+    const parsed: unknown = JSON.parse(json);
+    return parsed != null && typeof parsed === "object" ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function nativeNodeStyle(node: SharedElementNode): Record<string, unknown> {
+  const children = React.Children.toArray(
+    node.parentInstance?.props.children,
+  ).filter(React.isValidElement);
+  if (children.length !== 1) {
+    return {};
+  }
+
+  const child = children[0] as React.ReactElement<StyleSourceProps>;
   const flattened = StyleSheet.flatten(child?.props.style) ?? {};
-  const style: Record<string, unknown> = { ...flattened };
+  const source = flattened as Record<string, unknown>;
+  const style: Record<string, unknown> = {};
 
-  delete style.transform;
-  delete style.opacity;
-  style.resizeMode = flattened.resizeMode ?? child?.props.resizeMode;
+  for (const key of COLOR_KEYS) {
+    const color = serializedColor(source[key]);
+    if (color !== undefined) {
+      style[key] = color;
+    }
+  }
 
-  for (const key of ["backgroundColor", "borderColor", "color"] as const) {
-    const value = style[key];
-    if (typeof value === "string") {
-      style[key] = processColor(value);
+  for (const key of NUMERIC_KEYS) {
+    const value = source[key];
+    if (typeof value === "number" && Number.isFinite(value)) {
+      style[key] = value;
+    }
+  }
+
+  const borderStyle = source.borderStyle;
+  if (typeof borderStyle === "string" && BORDER_STYLES.has(borderStyle)) {
+    style.borderStyle = borderStyle;
+  }
+
+  const resizeMode = source.resizeMode ?? child.props.resizeMode;
+  if (typeof resizeMode === "string" && RESIZE_MODES.has(resizeMode)) {
+    style.resizeMode = resizeMode;
+  }
+
+  const shadowOffset = source.shadowOffset;
+  if (shadowOffset != null && typeof shadowOffset === "object") {
+    const { width, height } = shadowOffset as Record<string, unknown>;
+    if (
+      typeof width === "number" &&
+      Number.isFinite(width) &&
+      typeof height === "number" &&
+      Number.isFinite(height)
+    ) {
+      style.shadowOffset = { width, height };
     }
   }
 
@@ -79,7 +160,7 @@ function androidNodeStyle(node: SharedElementNode): Record<string, unknown> {
 
 export function prepareNode(
   node: SharedElementNode | null | undefined,
-  platform: typeof Platform.OS = Platform.OS
+  platform: typeof Platform.OS = Platform.OS,
 ): PreparedSharedElementNode {
   if (!node) {
     return {
@@ -97,6 +178,8 @@ export function prepareNode(
     mountGeneration: node.mountGeneration ?? 0,
     isParent: node.isParent,
     nodeStyle:
-      platform === "android" ? JSON.stringify(androidNodeStyle(node)) : "",
+      platform === "android" || platform === "ios"
+        ? JSON.stringify(nativeNodeStyle(node))
+        : "",
   };
 }

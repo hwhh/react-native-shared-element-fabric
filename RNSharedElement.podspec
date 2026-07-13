@@ -25,13 +25,8 @@ Pod::Spec.new do |s|
     "CLANG_CXX_LANGUAGE_STANDARD" => "c++20"
   }
 
-  # install_modules_dependencies (react_native_pods.rb) wires React-RCTFabric,
-  # ReactCommon, React-Codegen, folly, the codegen build phase and the
-  # -DRCT_NEW_ARCH_ENABLED flag. It is a no-op-safe superset of React-Core on
-  # the old architecture. Fall back to React-Core on RN versions without it.
-  if respond_to?(:install_modules_dependencies, true)
-    install_modules_dependencies(s)
-  else
-    s.dependency "React-Core"
-  end
+  # React Native 0.86's helper wires React-RCTFabric, ReactCommon, codegen,
+  # folly, and the New-Architecture compiler definitions. Paper and older
+  # React Native releases are deliberately outside this package boundary.
+  install_modules_dependencies(s)
 end

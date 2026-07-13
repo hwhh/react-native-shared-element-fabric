@@ -4,8 +4,8 @@ import java.util.ArrayList;
 
 import javax.annotation.Nullable;
 
-import android.os.Handler;
 import android.util.Log;
+import android.view.Choreographer;
 import android.view.View;
 import android.view.ViewGroup;
 import android.graphics.Rect;
@@ -18,6 +18,7 @@ import android.content.Context;
 import com.facebook.react.bridge.Callback;
 import com.facebook.react.bridge.ReactContext;
 import com.facebook.react.bridge.ReadableMap;
+import com.facebook.react.bridge.UiThreadUtil;
 import com.facebook.react.bridge.UIManager;
 import com.facebook.react.uimanager.IllegalViewOperationException;
 import com.facebook.react.uimanager.UIManagerHelper;
@@ -29,12 +30,20 @@ import com.facebook.drawee.interfaces.DraweeController;
 import com.facebook.drawee.controller.BaseControllerListener;
 import com.facebook.drawee.backends.pipeline.PipelineDraweeController;
 
-abstract class RetryRunnable implements Runnable {
-  int numRetries = 0;
-}
-
 class RNSharedElementNode {
   static private final String LOG_TAG = "RNSharedElementNode";
+
+  static final class Request {
+    enum Kind { STYLE, CONTENT }
+
+    final Kind kind;
+    final Callback callback;
+
+    Request(Kind kind, Callback callback) {
+      this.kind = kind;
+      this.callback = callback;
+    }
+  }
 
   private final Context mContext;
   @Nullable private final ReactContext mReactContext;
@@ -44,17 +53,16 @@ class RNSharedElementNode {
   private View mAncestorView;
   private final boolean mIsParent;
   private ReadableMap mStyleConfig;
-  private final RNSharedElementStyle mResolveStyle;
+  private RNSharedElementStyle mResolveStyle;
   private View mResolvedView;
   private int mRefCount;
   private int mHideRefCount;
   private float mHideAlpha;
-  private RNSharedElementStyle mStyleCache;
-  private ArrayList<Callback> mStyleCallbacks;
-  private RNSharedElementContent mContentCache;
-  private ArrayList<Callback> mContentCallbacks;
+  private ArrayList<Request> mStyleRequests;
+  private ArrayList<Request> mContentRequests;
   private BaseControllerListener<ImageInfo> mDraweeControllerListener;
-  private Handler mRetryHandler;
+  private PipelineDraweeController mListeningDraweeController;
+  @Nullable private Choreographer.FrameCallback mRetryFrameCallback;
 
   RNSharedElementNode(
       Context context,
@@ -76,13 +84,12 @@ class RNSharedElementNode {
     mRefCount = 1;
     mHideRefCount = 0;
     mHideAlpha = 1;
-    mStyleCache = null;
-    mStyleCallbacks = null;
-    mContentCache = null;
-    mContentCallbacks = null;
+    mStyleRequests = null;
+    mContentRequests = null;
     mResolvedView = null;
     mDraweeControllerListener = null;
-    mRetryHandler = null;
+    mListeningDraweeController = null;
+    mRetryFrameCallback = null;
   }
 
   int getReactTag() {
@@ -100,16 +107,14 @@ class RNSharedElementNode {
   int releaseRef() {
     if (--mRefCount == 0) {
       while (mHideRefCount > 0) releaseHideRef();
-      removeDraweeControllerListener(mResolvedView);
-      stopRetryLoop();
+      removeDraweeControllerListener();
+      cancelRetryFrame();
       mView = null;
       mAncestorView = null;
       mStyleConfig = null;
       mResolvedView = null;
-      mContentCache = null;
-      mContentCallbacks = null;
-      mStyleCache = null;
-      mStyleCallbacks = null;
+      mContentRequests = null;
+      mStyleRequests = null;
     }
     return mRefCount;
   }
@@ -117,13 +122,14 @@ class RNSharedElementNode {
   void addHideRef() {
     mHideRefCount++;
     if (mHideRefCount == 1) {
-      if (mView == null) return;
-      if (mView instanceof RNSharedElementHostView) {
-        ((RNSharedElementHostView) mView).acquireVisibilityLease();
+      View sourceView = getExactSourceView();
+      if (sourceView == null) return;
+      if (sourceView instanceof RNSharedElementHostView) {
+        ((RNSharedElementHostView) sourceView).acquireVisibilityLease();
         return;
       }
-      mHideAlpha = mView.getAlpha();
-      mView.setAlpha(0);
+      mHideAlpha = sourceView.getAlpha();
+      sourceView.setAlpha(0);
     }
   }
 
@@ -170,6 +176,18 @@ class RNSharedElementNode {
   }
 
   View getAncestorView() {
+    if (mKey.ancestorGeneration > 0) {
+      View exactAncestor = mRegistry.resolve(
+              mKey.ancestorSurfaceId,
+              mKey.ancestorTag,
+              mKey.ancestorGeneration);
+      if (exactAncestor == null) {
+        mAncestorView = null;
+        return null;
+      }
+      mAncestorView = exactAncestor;
+      return exactAncestor;
+    }
     if (mAncestorView == null && mKey.ancestorTag > 0) {
       mAncestorView = resolveView(
           mKey.ancestorSurfaceId,
@@ -180,34 +198,65 @@ class RNSharedElementNode {
   }
 
   View getResolvedView() {
-    if (mResolvedView != null) return mResolvedView;
+    View sourceView = getExactSourceView();
+    if (sourceView == null) return null;
+    if (mResolvedView != null) {
+      if (mResolvedView.isAttachedToWindow()
+              && (mResolvedView == sourceView || isDescendantOf(mResolvedView, sourceView))) {
+        return mResolvedView;
+      }
+      mResolvedView = null;
+    }
     // Fabric mount-race: under the New Architecture the view may not have been
     // mounted when this node was created (mView == null). Re-resolve it from the
-    // react tag until it appears; the retry loop drives repeated calls here.
+    // react tag until it appears; the frame retry drives repeated calls here.
     // Mirrors the iOS nil-retry fix.
-    if (mView == null) {
-      mView = resolveViewFromTag();
-      if (mView == null) return null;
-    }
-    View view = mView;
+    View view = sourceView;
     if (mIsParent) {
       // Null-/type-guard: mView may not be a ViewGroup during a partial mount.
-      if (!(mView instanceof ViewGroup)) return null;
-      int childCount = ((ViewGroup) mView).getChildCount();
+      if (!(sourceView instanceof ViewGroup)) return null;
+      int childCount = ((ViewGroup) sourceView).getChildCount();
       if (childCount == 1) {
-        view = ((ViewGroup) mView).getChildAt(0);
-      } else if (childCount <= 0) {
-        Log.d(LOG_TAG, "Child for parent doesn't exist");
-        return null;
+        view = ((ViewGroup) sourceView).getChildAt(0);
       }
     }
     mResolvedView = RNSharedElementNode.resolveView(view, mResolveStyle);
     return mResolvedView;
   }
 
+  private static boolean isDescendantOf(View child, View ancestor) {
+    android.view.ViewParent parent = child.getParent();
+    while (parent instanceof View) {
+      if (parent == ancestor) return true;
+      parent = parent.getParent();
+    }
+    return false;
+  }
+
+  @Nullable
+  private View getExactSourceView() {
+    if (mKey.mountGeneration > 0) {
+      View exactView = mRegistry.resolve(
+              mKey.surfaceId,
+              mKey.reactTag,
+              mKey.mountGeneration);
+      if (exactView == null) {
+        mResolvedView = null;
+        return null;
+      }
+      if (mView != exactView) {
+        mView = exactView;
+        mResolvedView = null;
+      }
+      return exactView;
+    }
+    if (mView == null) mView = resolveViewFromTag();
+    return mView;
+  }
+
   /**
    * Re-resolve the underlying view from its react tag through the Fabric mounting
-   * layer. Returns null when the view is not (yet) mounted, which the retry loop
+   * layer. Returns null when the view is not (yet) mounted, which the frame retry
    * tolerates and recovers from.
    */
   @Nullable
@@ -238,10 +287,15 @@ class RNSharedElementNode {
    * were mounted. A later prop application supplies the now-mounted views, so
    * fill in any slot that is still null without disturbing already-resolved ones.
    */
-  void resolveOnMount(@Nullable View view, @Nullable View ancestorView) {
+  void resolveOnMount(
+      @Nullable View view,
+      @Nullable View ancestorView,
+      @Nullable ReadableMap styleConfig) {
     if (mView == null && view != null) {
       mView = view;
-      if (mHideRefCount > 0) {
+      boolean exactMountedView = mKey.mountGeneration <= 0
+              || mRegistry.resolve(mKey.surfaceId, mKey.reactTag, mKey.mountGeneration) == view;
+      if (mHideRefCount > 0 && exactMountedView) {
         if (view instanceof RNSharedElementHostView) {
           ((RNSharedElementHostView) view).acquireVisibilityLease();
         } else {
@@ -251,24 +305,26 @@ class RNSharedElementNode {
       }
     }
     if (mAncestorView == null && ancestorView != null) mAncestorView = ancestorView;
+    if (styleConfig != null) {
+      mStyleConfig = styleConfig;
+      mResolveStyle = new RNSharedElementStyle(styleConfig, mContext);
+    }
   }
 
-  void requestStyle(Callback callback) {
-    if (mStyleCache != null) {
-      callback.invoke(mStyleCache, this);
-      return;
-    }
-    if (mStyleCallbacks == null) mStyleCallbacks = new ArrayList<>();
-    mStyleCallbacks.add(callback);
+  Request requestStyle(Callback callback) {
+    Request request = new Request(Request.Kind.STYLE, callback);
+    if (mStyleRequests == null) mStyleRequests = new ArrayList<>();
+    mStyleRequests.add(request);
     if (!fetchInitialStyle()) {
-      startRetryLoop();
+      scheduleRetryFrame();
     }
+    return request;
   }
 
   private boolean fetchInitialStyle() {
     View view = getResolvedView();
     if (view == null) return false;
-    if (mStyleCallbacks == null) return true;
+    if (mStyleRequests == null || mStyleRequests.isEmpty()) return true;
 
     // Get relative size and position within parent
     int left = view.getLeft();
@@ -289,115 +345,137 @@ class RNSharedElementNode {
 
     // Create style
     RNSharedElementStyle style = new RNSharedElementStyle(mStyleConfig, mContext);
+    RNSharedElementStyle.applyNativeStyle(view, style);
     RNSharedElementStyle.getLayoutOnScreen(view, style.layout);
     style.frame = frame;
     RNSharedElementStyle.getLayoutOnScreen(ancestorView, style.ancestorLayout);
     style.ancestorTransform = ancestorTransform;
 
-    // Get opacity
-    style.opacity = view.getAlpha();
+    // A concurrent transition may capture an endpoint that another transition
+    // already leased invisible. Preserve declarative opacity instead of baking
+    // that temporary alpha=0 implementation detail into the new clone.
+    View sourceView = getExactSourceView();
+    if (view instanceof RNSharedElementHostView) {
+      style.opacity = ((RNSharedElementHostView) view).getRequestedAlpha();
+    } else if (mHideRefCount > 0 && sourceView == view) {
+      style.opacity = mHideAlpha;
+    } else {
+      style.opacity = view.getAlpha();
+    }
 
     // Get elevation
         /*if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
             style.elevation = view.getElevation();
         }*/
 
-    // Update initial style cache
-    mStyleCache = style;
-
     //Log.d(LOG_TAG, "Style fetched: " + style);
 
     // Notify callbacks
-    ArrayList<Callback> callbacks = mStyleCallbacks;
-    mStyleCallbacks = null;
-    for (Callback callback : callbacks) {
-      callback.invoke(style, this);
+    ArrayList<Request> requests = mStyleRequests;
+    mStyleRequests = null;
+    for (Request request : requests) {
+      request.callback.invoke(style, this);
     }
+    cancelRetryFrameIfIdle();
     return true;
   }
 
-  void requestContent(Callback callback) {
-    if (mContentCache != null) {
-      callback.invoke(mContentCache, this);
-      return;
-    }
-    if (mContentCallbacks == null) mContentCallbacks = new ArrayList<>();
-    mContentCallbacks.add(callback);
+  Request requestContent(Callback callback) {
+    Request request = new Request(Request.Kind.CONTENT, callback);
+    if (mContentRequests == null) mContentRequests = new ArrayList<>();
+    mContentRequests.add(request);
     if (!fetchInitialContent()) {
-      startRetryLoop();
+      scheduleRetryFrame();
     }
+    return request;
   }
 
   private boolean fetchInitialContent() {
     View view = getResolvedView();
     if (view == null) return false;
-    if (mContentCallbacks == null) return true;
-
-    // Verify view size
-    int width = view.getWidth();
-    int height = view.getHeight();
-    if (width == 0 && height == 0) return false;
-
-    // Get content size (e.g. the size of the underlying image of an image-view)
-    RectF contentSize = RNSharedElementContent.getSize(view);
-    if (contentSize == null) {
+    if (mContentRequests == null || mContentRequests.isEmpty()) return true;
+    if (!RNSharedElementContent.isReady(view)) {
       // Image has not yet been fetched, listen for it
       addDraweeControllerListener(view);
       return false;
     }
 
-    // Create content
-    RNSharedElementContent content = new RNSharedElementContent();
-    content.view = view;
-    content.size = contentSize;
-
-    // Update cache
-    mContentCache = content;
-
-    // Log.d(LOG_TAG, "Content fetched: " + content);
+    // Capture one independently-owned immutable bitmap per request/session. Concurrent
+    // transitions may share a node identity, but must never share a recyclable capture.
+    ArrayList<RNSharedElementContent> captures = new ArrayList<>(mContentRequests.size());
+    for (int index = 0; index < mContentRequests.size(); index++) {
+      RNSharedElementContent content = RNSharedElementContent.capture(view, mResolveStyle);
+      if (content == null) {
+        for (RNSharedElementContent capture : captures) capture.release();
+        return false;
+      }
+      captures.add(content);
+    }
 
     // Notify callbacks
-    ArrayList<Callback> callbacks = mContentCallbacks;
-    mContentCallbacks = null;
-    for (Callback callback : callbacks) {
-      callback.invoke(content, this);
+    ArrayList<Request> requests = mContentRequests;
+    mContentRequests = null;
+    for (int index = 0; index < requests.size(); index++) {
+      requests.get(index).callback.invoke(captures.get(index), this);
     }
+    cancelRetryFrameIfIdle();
     return true;
   }
 
-  private void startRetryLoop() {
-    if (mRetryHandler != null) return;
-
-    //Log.d(LOG_TAG, "Starting retry loop...");
-
-    mRetryHandler = new Handler();
-    // final long startTime = System.nanoTime();
-    mRetryHandler.postDelayed(new RetryRunnable() {
-
-      @Override
-      public void run() {
-        if (mRetryHandler == null) return;
-        final RetryRunnable runnable = this;
-
-        runnable.numRetries++;
-        //Log.d(LOG_TAG, "Retry loop #" + runnable.numRetries + " ...");
-        boolean isContentFetched = fetchInitialContent();
-        boolean isStyleFetched = fetchInitialStyle();
-        if (!isContentFetched || !isStyleFetched) {
-          mRetryHandler.postDelayed(runnable, 8);
-        } else {
-          //Log.d(LOG_TAG, "Style/content fetch completed after #" + runnable.numRetries + " ...");
-          mRetryHandler = null;
-        }
-      }
-    }, 4);
+  void cancelRequest(@Nullable Request request) {
+    if (request == null) return;
+    ArrayList<Request> requests = request.kind == Request.Kind.STYLE
+            ? mStyleRequests
+            : mContentRequests;
+    if (requests != null) requests.remove(request);
+    cancelRetryFrameIfIdle();
   }
 
-  private void stopRetryLoop() {
-    if (mRetryHandler != null) {
-      //Log.d(LOG_TAG, "Stopping retry loop...");
-      mRetryHandler = null;
+  private boolean hasPendingRequests() {
+    return (mStyleRequests != null && !mStyleRequests.isEmpty())
+            || (mContentRequests != null && !mContentRequests.isEmpty());
+  }
+
+  private void scheduleRetryFrame() {
+    if (!UiThreadUtil.isOnUiThread()) {
+      UiThreadUtil.runOnUiThread(this::scheduleRetryFrame);
+      return;
     }
+    if (mRetryFrameCallback != null || mRefCount <= 0 || !hasPendingRequests()) return;
+
+    Choreographer.FrameCallback callback = new Choreographer.FrameCallback() {
+      @Override
+      public void doFrame(long frameTimeNanos) {
+        // An old frame can still be delivered after cancellation. Identity makes it
+        // inert without affecting a newer request scheduled on the same node.
+        if (mRetryFrameCallback != this) return;
+        mRetryFrameCallback = null;
+        if (mRefCount <= 0 || !hasPendingRequests()) return;
+
+        fetchInitialContent();
+        fetchInitialStyle();
+        if (hasPendingRequests()) scheduleRetryFrame();
+      }
+    };
+    mRetryFrameCallback = callback;
+    Choreographer.getInstance().postFrameCallback(callback);
+  }
+
+  private void cancelRetryFrameIfIdle() {
+    if (hasPendingRequests()) return;
+    removeDraweeControllerListener();
+    cancelRetryFrame();
+  }
+
+  private void cancelRetryFrame() {
+    if (!UiThreadUtil.isOnUiThread()) {
+      UiThreadUtil.runOnUiThread(this::cancelRetryFrame);
+      return;
+    }
+    Choreographer.FrameCallback callback = mRetryFrameCallback;
+    if (callback == null) return;
+    mRetryFrameCallback = null;
+    Choreographer.getInstance().removeFrameCallback(callback);
   }
 
   private void addDraweeControllerListener(final View view) {
@@ -421,7 +499,7 @@ class RNSharedElementNode {
               @Nullable final ImageInfo imageInfo,
               @Nullable Animatable animatable) {
         //Log.d(LOG_TAG, "mDraweeControllerListener.onFinalImageSet: " + id + ", imageInfo: " + imageInfo);
-        removeDraweeControllerListener(view);
+        removeDraweeControllerListener();
         fetchInitialContent();
       }
 
@@ -431,16 +509,16 @@ class RNSharedElementNode {
       }
     };
 
+    mListeningDraweeController = pipelineController;
     pipelineController.addControllerListener(mDraweeControllerListener);
   }
 
-  private void removeDraweeControllerListener(final View view) {
+  private void removeDraweeControllerListener() {
     if (mDraweeControllerListener == null) return;
-    GenericDraweeView imageView = (GenericDraweeView) view;
-    DraweeController controller = imageView.getController();
-    if (!(controller instanceof PipelineDraweeController)) return;
-    PipelineDraweeController pipelineController = (PipelineDraweeController) controller;
-    pipelineController.removeControllerListener(mDraweeControllerListener);
+    if (mListeningDraweeController != null) {
+      mListeningDraweeController.removeControllerListener(mDraweeControllerListener);
+    }
     mDraweeControllerListener = null;
+    mListeningDraweeController = null;
   }
 }
