@@ -15,6 +15,9 @@ All notable changes to this fork are documented here. This project adheres to
   stale event emitter or overtaken by readiness from a replacement session.
 - Native teardown cancels the exact pending lifecycle drain before restoring
   endpoint visibility without emitting into a disposed view.
+- The JS host wrapper now retains an exact registration across React Activity's
+  temporary ref disconnect and republishes it only when the identical native
+  host ref reconnects. Replacement hosts still require a fresh generation.
 
 ## [0.9.0-rc0-fabric.4] - 2026-07-13
 

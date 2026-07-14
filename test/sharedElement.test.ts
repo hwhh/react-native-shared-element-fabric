@@ -75,6 +75,122 @@ describe("SharedElement registration ownership", () => {
     );
   });
 
+  it("republishes an exact registration when React Activity reconnects the same host ref", () => {
+    const onNode = jest.fn();
+    const component = new SharedElement({ children: null, onNode });
+    const hostRef = {};
+    const instance = component as unknown as {
+      onSetRef(ref: unknown): void;
+      onSharedElementNode(event: {
+        nativeEvent: {
+          nodeHandle: number;
+          surfaceId: number;
+          mountGeneration: number;
+        };
+      }): void;
+    };
+
+    instance.onSetRef(hostRef);
+    instance.onSharedElementNode({
+      nativeEvent: { nodeHandle: 164, surfaceId: 1, mountGeneration: 4 },
+    });
+    component.componentWillUnmount();
+    instance.onSetRef(null);
+    instance.onSetRef(hostRef);
+
+    expect(onNode).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        ref: hostRef,
+        nodeHandle: 164,
+        surfaceId: 1,
+        mountGeneration: 4,
+      }),
+    );
+    expect(onNode).toHaveBeenNthCalledWith(2, null);
+    expect(onNode).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        ref: hostRef,
+        nodeHandle: 164,
+        surfaceId: 1,
+        mountGeneration: 4,
+      }),
+    );
+  });
+
+  it("does not transfer a retained Activity registration to a replacement host ref", () => {
+    const onNode = jest.fn();
+    const component = new SharedElement({ children: null, onNode });
+    const firstHostRef = {};
+    const replacementHostRef = {};
+    const instance = component as unknown as {
+      onSetRef(ref: unknown): void;
+      onSharedElementNode(event: {
+        nativeEvent: {
+          nodeHandle: number;
+          surfaceId: number;
+          mountGeneration: number;
+        };
+      }): void;
+    };
+
+    instance.onSetRef(firstHostRef);
+    instance.onSharedElementNode({
+      nativeEvent: { nodeHandle: 164, surfaceId: 1, mountGeneration: 4 },
+    });
+    component.componentWillUnmount();
+    instance.onSetRef(null);
+    instance.onSetRef(replacementHostRef);
+
+    expect(onNode).toHaveBeenCalledTimes(2);
+    expect(onNode).toHaveBeenLastCalledWith(null);
+
+    instance.onSharedElementNode({
+      nativeEvent: { nodeHandle: 205, surfaceId: 1, mountGeneration: 5 },
+    });
+    expect(onNode).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        ref: replacementHostRef,
+        nodeHandle: 205,
+        surfaceId: 1,
+        mountGeneration: 5,
+      }),
+    );
+  });
+
+  it("binds a valid native registration that arrives before the first host ref", () => {
+    const onNode = jest.fn();
+    const component = new SharedElement({ children: null, onNode });
+    const hostRef = {};
+    const instance = component as unknown as {
+      onSetRef(ref: unknown): void;
+      onSharedElementNode(event: {
+        nativeEvent: {
+          nodeHandle: number;
+          surfaceId: number;
+          mountGeneration: number;
+        };
+      }): void;
+    };
+
+    instance.onSharedElementNode({
+      nativeEvent: { nodeHandle: 164, surfaceId: 1, mountGeneration: 4 },
+    });
+    expect(onNode).not.toHaveBeenCalled();
+
+    instance.onSetRef(hostRef);
+    expect(onNode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ref: hostRef,
+        nodeHandle: 164,
+        surfaceId: 1,
+        mountGeneration: 4,
+      }),
+    );
+  });
+
   it("publishes the declarative parent for cross-platform style capture", () => {
     const onNode = jest.fn();
     const component = new SharedElement({ children: null, onNode });

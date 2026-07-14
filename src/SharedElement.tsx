@@ -17,6 +17,9 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
   private hostRef: React.ElementRef<typeof RNSharedElementHostView> | null =
     null;
   private registration: SharedElementNodeEvent | null = null;
+  private registrationHostRef: React.ElementRef<
+    typeof RNSharedElementHostView
+  > | null = null;
   private node: SharedElementNode | null = null;
 
   componentDidUpdate(previous: SharedElementProps) {
@@ -64,8 +67,25 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
   private onSetRef = (
     ref: React.ElementRef<typeof RNSharedElementHostView> | null,
   ) => {
+    // React Activity disconnects refs and class layout lifecycles while
+    // preserving the component and native host for later reactivation. Keep
+    // the exact registration through that temporary null, but never apply it
+    // to a different host instance (which must publish its own generation).
+    if (ref) {
+      if (
+        this.registrationHostRef != null &&
+        this.registrationHostRef !== ref
+      ) {
+        this.registration = null;
+        this.registrationHostRef = null;
+      } else if (this.registration && this.registrationHostRef == null) {
+        // Native may publish during Fabric finalization before React attaches
+        // the public ref. Bind that still-unowned exact registration to the
+        // first host; subsequent replacement refs remain ineligible.
+        this.registrationHostRef = ref;
+      }
+    }
     this.hostRef = ref;
-    if (!ref) this.registration = null;
     this.updateNode();
   };
 
@@ -82,6 +102,9 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
       registration.mountGeneration > 0
         ? registration
         : null;
+    this.registrationHostRef = this.registration
+      ? this.hostRef ?? this.registrationHostRef
+      : null;
     this.updateNode();
   };
 

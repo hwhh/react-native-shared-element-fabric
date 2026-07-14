@@ -111,6 +111,11 @@ On Android, lifecycle payloads are captured as immutable scalar snapshots and
 drained in FIFO order after the Fabric mount transaction. Teardown cancels that
 named drain before the native event emitter is disposed.
 
+React Activity may disconnect effects and refs without destroying their native
+hosts. The JS endpoint wrapper retains the last exact registration across that
+temporary null and republishes it only if the identical host ref reconnects; a
+replacement ref must publish a new native generation before it is eligible.
+
 ## Navigation adapters
 
 The root API uses React Native Animated to preserve upstream primitive parity.
