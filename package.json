@@ -45,7 +45,10 @@
     "shared element transition",
     "visual clone"
   ],
-  "repository": "https://github.com/hwhh/react-native-shared-element-fabric",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hwhh/react-native-shared-element-fabric.git"
+  },
   "bugs": "https://github.com/hwhh/react-native-shared-element-fabric/issues",
   "author": "IjzerenHein <hrutjes@gmail.com>",
   "license": "MIT",
