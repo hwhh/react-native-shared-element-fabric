@@ -6,6 +6,15 @@ All notable changes to this fork are documented here. This project adheres to
 `0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
+## [0.9.0-rc0-fabric.4] - 2026-07-13
+
+### Fixed
+
+- Android now defers native-only detach publication until the current Fabric
+  mount batch completes. Real disposal cancels the redundant event, while
+  clipped or temporarily detached hosts still publish unavailability and retain
+  their exact mount generation when reattached.
+
 ## [0.9.0-rc0-fabric.3] - 2026-07-13
 
 Modern Fabric release preserving the upstream primitive effects and public root

@@ -48,10 +48,39 @@ describe("native component contracts", () => {
       androidHost.indexOf("protected void onDetachedFromWindow()"),
       androidHost.indexOf("void dispose()"),
     );
-    expect(detached).toContain("clearPublishedRegistration()");
+    expect(detached).toContain("scheduleRegistrationClear()");
     expect(detached).not.toContain("clearVisibilityLeases()");
     expect(detached).not.toContain("releaseRegistration()");
     expect(detached).not.toContain("registry.unregister");
+    expect(androidHost).toContain("new Handler(Looper.getMainLooper())");
+    const scheduledClear = androidHost.slice(
+      androidHost.indexOf("private void scheduleRegistrationClear()"),
+      androidHost.indexOf("private void clearRegistrationIfDetached()"),
+    );
+    expect(scheduledClear).toContain(
+      "uiHandler.removeCallbacks(clearRegistrationEvent)",
+    );
+    expect(scheduledClear).toContain("uiHandler.post(clearRegistrationEvent)");
+    expect(androidHost).toContain(
+      "if (!isAttachedToWindow()) clearPublishedRegistration()",
+    );
+    const register = androidHost.slice(
+      androidHost.indexOf("private void registerAndScheduleEmit()"),
+      androidHost.indexOf("private void scheduleRegistrationClear()"),
+    );
+    expect(register).toContain(
+      "uiHandler.removeCallbacks(clearRegistrationEvent)",
+    );
+    const dispose = androidHost.slice(
+      androidHost.indexOf("void dispose()"),
+      androidHost.indexOf("public void setAlpha"),
+    );
+    expect(dispose).toContain(
+      "uiHandler.removeCallbacks(clearRegistrationEvent)",
+    );
+    expect(dispose).toContain("releaseRegistrationWithoutPublishing()");
+    expect(dispose).not.toContain("clearPublishedRegistration()");
+    expect(dispose).not.toContain("releaseRegistration()");
     expect(androidHost).toContain(
       "registry.unregister(surfaceId, reactTag, generation",
     );

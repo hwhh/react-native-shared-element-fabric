@@ -1,5 +1,8 @@
 package com.ijzerenhein.sharedelement;
 
+import android.os.Handler;
+import android.os.Looper;
+
 import com.facebook.react.bridge.ReactContext;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.uimanager.UIManagerHelper;
@@ -8,7 +11,9 @@ import com.facebook.react.views.view.ReactViewGroup;
 
 final class RNSharedElementHostView extends ReactViewGroup {
   private final RNSharedElementRegistry registry;
+  private final Handler uiHandler = new Handler(Looper.getMainLooper());
   private final Runnable emitRegistrationEvent = this::emitRegistrationIfPossible;
+  private final Runnable clearRegistrationEvent = this::clearRegistrationIfDetached;
   private int surfaceId;
   private int reactTag;
   private int generation;
@@ -31,13 +36,15 @@ final class RNSharedElementHostView extends ReactViewGroup {
 
   @Override
   protected void onDetachedFromWindow() {
-    clearPublishedRegistration();
+    scheduleRegistrationClear();
     super.onDetachedFromWindow();
   }
 
   void dispose() {
+    removeCallbacks(emitRegistrationEvent);
+    uiHandler.removeCallbacks(clearRegistrationEvent);
     clearVisibilityLeases();
-    releaseRegistration();
+    releaseRegistrationWithoutPublishing();
   }
 
   @Override
@@ -71,6 +78,7 @@ final class RNSharedElementHostView extends ReactViewGroup {
   }
 
   private void registerAndScheduleEmit() {
+    uiHandler.removeCallbacks(clearRegistrationEvent);
     int nextReactTag = getId();
     if (nextReactTag <= 0) return;
     int nextSurfaceId = UIManagerHelper.getSurfaceId(this);
@@ -99,6 +107,19 @@ final class RNSharedElementHostView extends ReactViewGroup {
     post(emitRegistrationEvent);
   }
 
+  private void scheduleRegistrationClear() {
+    removeCallbacks(emitRegistrationEvent);
+    uiHandler.removeCallbacks(clearRegistrationEvent);
+    // REMOVE_VIEW detaches before DELETE_VIEW disposes the Fabric target. Wait
+    // until the current mount batch completes: a real deletion cancels this
+    // callback, while native-only detach still publishes unavailability.
+    uiHandler.post(clearRegistrationEvent);
+  }
+
+  private void clearRegistrationIfDetached() {
+    if (!isAttachedToWindow()) clearPublishedRegistration();
+  }
+
   private void emitRegistrationIfPossible() {
     if (generation == 0
         || emittedGeneration == generation
@@ -113,6 +134,7 @@ final class RNSharedElementHostView extends ReactViewGroup {
 
   private void clearPublishedRegistration() {
     removeCallbacks(emitRegistrationEvent);
+    uiHandler.removeCallbacks(clearRegistrationEvent);
     if (generation == 0) return;
     ReactContext context = (ReactContext) getContext();
     EventDispatcher dispatcher = UIManagerHelper.getEventDispatcherForReactTag(context, reactTag);
@@ -131,7 +153,12 @@ final class RNSharedElementHostView extends ReactViewGroup {
 
   private void releaseRegistration() {
     clearPublishedRegistration();
+    releaseRegistrationWithoutPublishing();
+  }
+
+  private void releaseRegistrationWithoutPublishing() {
     if (generation == 0) return;
+    emittedGeneration = 0;
     registry.unregister(surfaceId, reactTag, generation, this);
     surfaceId = 0;
     reactTag = 0;
