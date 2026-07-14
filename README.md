@@ -1,4 +1,4 @@
-# react-native-shared-element <!-- omit in toc -->
+# @hwhh/react-native-shared-element <!-- omit in toc -->
 
 Native shared element transition _"primitives"_ for react-native 💫
 
@@ -9,7 +9,7 @@ Native shared element transition _"primitives"_ for react-native 💫
 > supported package boundary is Fabric on iOS and Android; see the
 > verification commands below for the executable contract.
 
-This library in itself is not a Navigation- or Router library. Instead, it provides a set of comprehensive full native building blocks for performing shared element transitions in Router- or Transition libraries. A compatible React Navigation binding is being qualified alongside this unreleased Fabric fork; there is not yet a public adapter release to install.
+This library in itself is not a Navigation- or Router library. Instead, it provides a set of comprehensive full native building blocks for performing shared element transitions in Router- or Transition libraries. A compatible React Navigation binding is released separately as a private GitHub package.
 
 ## Index <!-- omit in toc -->
 
@@ -53,10 +53,36 @@ Paper is not shipped or supported. New Architecture is a hard requirement.
 
 ### Installation
 
-This Fabric fork is not published to npm yet. A bare install of
-`react-native-shared-element` resolves the upstream package, not the Fabric implementation
-described here. Reproducible installation instructions will be added when this release is
-available from an immutable package or Git commit.
+This Fabric fork is published privately through GitHub Packages as
+`@hwhh/react-native-shared-element`. Give the consuming repository access to the package,
+then configure the `@hwhh` scope. For Yarn 4, add this to `.yarnrc.yml`:
+
+```yaml
+npmScopes:
+  hwhh:
+    npmRegistryServer: "https://npm.pkg.github.com"
+    npmAlwaysAuth: true
+    npmAuthToken: "${GITHUB_PACKAGES_TOKEN-}"
+```
+
+For npm, use `.npmrc` instead:
+
+```ini
+@hwhh:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_PACKAGES_TOKEN}
+```
+
+For local development, `GITHUB_PACKAGES_TOKEN` must be a GitHub personal access token
+with `read:packages` permission and access to the private package. In GitHub Actions, use
+the consuming repository's `GITHUB_TOKEN` after granting that repository package read
+access. Install the pinned prerelease:
+
+```bash
+yarn add @hwhh/react-native-shared-element@0.9.0-rc0-fabric.3
+```
+
+Do not install the unscoped `react-native-shared-element` package: that name resolves to
+the upstream implementation, not this Fabric release.
 
 iOS — install the pod (autolinked):
 
@@ -146,7 +172,7 @@ package, which does not own the deterministic native-stack handoff described her
 - **Immutable content.** Native image and subtree adapters capture once per session. The
   frame renderer never traverses or mutates a live React view or Fresco hierarchy.
 - **Driver-neutral rendering.** The root export retains RN Animated native-driver support;
-  `react-native-shared-element/reanimated` maps a Reanimated 4 shared value onto the same
+  `@hwhh/react-native-shared-element/reanimated` maps a Reanimated 4 shared value onto the same
   native engine.
 - **Build settings.** The iOS deployment target is **16.4** and C++ is **C++20**, matching
   Expo SDK 57 / React Native 0.86.
@@ -211,7 +237,7 @@ import {
   SharedElement,
   SharedElementTransition,
   nodeFromRef
-} from 'react-native-shared-element';
+} from '@hwhh/react-native-shared-element';
 
 // Scene 1
 let startAncestor;
@@ -282,9 +308,8 @@ advanced only after the required immutable endpoints are ready. Every native cal
 matched to the endpoint surface and mount generation that produced it.
 
 You typically do not use this component directly, but instead use a Router or transition
-engine which provides a higher-level API. The compatible native-stack binding is not yet
-published; applications integrating this unreleased fork should not install the upstream
-navigation adapter as a substitute.
+engine which provides a higher-level API. Use the matching scoped native-stack binding;
+do not install the upstream navigation adapter as a substitute.
 
 ### Reanimated 4 progress
 
@@ -294,7 +319,7 @@ can continue using the root package:
 
 ```tsx
 import { useSharedValue } from "react-native-reanimated";
-import { ReanimatedSharedElementTransition } from "react-native-shared-element/reanimated";
+import { ReanimatedSharedElementTransition } from "@hwhh/react-native-shared-element/reanimated";
 
 const progress = useSharedValue(0);
 

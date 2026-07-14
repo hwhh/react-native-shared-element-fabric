@@ -1,5 +1,5 @@
 {
-  "name": "react-native-shared-element",
+  "name": "@hwhh/react-native-shared-element",
   "version": "0.9.0-rc0-fabric.3",
   "description": "Native shared element transition primitives for react-native 💫 (New-Architecture / Fabric fork)",
   "main": "build/index.js",
@@ -50,6 +50,10 @@
   "author": "IjzerenHein <hrutjes@gmail.com>",
   "license": "MIT",
   "homepage": "https://github.com/hwhh/react-native-shared-element-fabric",
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
   "files": [
     "src/",
     "build/",

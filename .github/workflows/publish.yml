@@ -1,0 +1,44 @@
+name: Publish private package
+
+on:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Verify and publish prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.15.0
+          registry-url: https://npm.pkg.github.com
+          scope: "@hwhh"
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Immutable install
+        run: corepack yarn install --immutable
+
+      - name: Verify tag and prerelease version
+        run: |
+          node -e 'const { version } = require("./package.json"); if (!version.includes("-") || process.env.GITHUB_REF_NAME !== `v${version}`) process.exit(1)'
+
+      - name: Verify source, codegen, build, tests, and tarball
+        run: corepack yarn verify
+
+      - name: Publish private prerelease
+        run: npm publish --tag prerelease
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

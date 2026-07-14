@@ -6,7 +6,7 @@ All notable changes to this fork are documented here. This project adheres to
 `0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
-## [0.9.0-rc0-fabric.3] - Unreleased
+## [0.9.0-rc0-fabric.3] - 2026-07-13
 
 Modern Fabric release preserving the upstream primitive effects and public root
 API: `<SharedElement>`, `<SharedElementTransition>`, and `nodeFromRef`.

@@ -76,7 +76,7 @@ function warnUnavailable() {
   if (availabilityWarningShown) return;
   availabilityWarningShown = true;
   console.warn(
-    "RNSharedElementTransition is unavailable. Install and rebuild react-native-shared-element in the host app."
+    "RNSharedElementTransition is unavailable. Install and rebuild @hwhh/react-native-shared-element in the host app."
   );
 }
 

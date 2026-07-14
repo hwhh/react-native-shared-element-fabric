@@ -14,6 +14,15 @@ const {
 describe("package boundary", () => {
   const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
 
+  it("publishes the scoped prerelease privately through GitHub Packages", () => {
+    expect(packageJson.name).toBe("@hwhh/react-native-shared-element");
+    expect(packageJson.version).toBe("0.9.0-rc0-fabric.3");
+    expect(packageJson.publishConfig).toEqual({
+      registry: "https://npm.pkg.github.com",
+      access: "restricted",
+    });
+  });
+
   it("keeps Reanimated optional and isolated to its subpath", () => {
     const rootSource = readFileSync("src/index.tsx", "utf8");
     const reanimatedSource = readFileSync("src/reanimated.tsx", "utf8");
@@ -35,7 +44,6 @@ describe("package boundary", () => {
   });
 
   it("publishes only the validated Fabric platform boundary", () => {
-    expect(packageJson.version).toBe("0.9.0-rc0-fabric.3");
     expect(packageJson.files).toEqual([
       "src/",
       "build/",

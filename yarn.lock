@@ -1944,6 +1944,41 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@hwhh/react-native-shared-element@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "@hwhh/react-native-shared-element@workspace:."
+  dependencies:
+    "@babel/core": "npm:7.29.7"
+    "@react-native/codegen": "npm:0.86.0"
+    "@react-native/metro-config": "npm:0.86.0"
+    "@types/jest": "npm:29.5.14"
+    "@types/react": "npm:19.2.17"
+    babel-preset-expo: "npm:~57.0.0"
+    eslint: "npm:9.39.4"
+    eslint-config-expo: "npm:~57.0.0"
+    expo-module-scripts: "npm:56.0.3"
+    jest: "npm:29.7.0"
+    prettier: "npm:3.9.4"
+    react: "npm:19.2.3"
+    react-native: "npm:0.86.0"
+    react-native-reanimated: "npm:4.5.0"
+    react-native-worklets: "npm:0.10.0"
+    react-refresh: "npm:0.18.0"
+    react-test-renderer: "npm:19.2.3"
+    typescript: "npm:6.0.3"
+  peerDependencies:
+    react: ">=19.2.0 <20"
+    react-native: ">=0.86.0 <0.87.0"
+    react-native-reanimated: ">=4.5.0 <5"
+    react-native-worklets: ">=0.10.0 <1"
+  peerDependenciesMeta:
+    react-native-reanimated:
+      optional: true
+    react-native-worklets:
+      optional: true
+  languageName: unknown
+  linkType: soft
+
 "@isaacs/fs-minipass@npm:^4.0.0":
   version: 4.0.1
   resolution: "@isaacs/fs-minipass@npm:4.0.1"
@@ -8721,41 +8756,6 @@ __metadata:
   checksum: 10c0/2df754c030a90b9bdbbc5b9fdc9201821b9487f09e72399f7525a23dad95e864470de8ada5f38e28756f8de0c52956125bccb094cec71d5a850c93c83575224a
   languageName: node
   linkType: hard
-
-"react-native-shared-element@workspace:.":
-  version: 0.0.0-use.local
-  resolution: "react-native-shared-element@workspace:."
-  dependencies:
-    "@babel/core": "npm:7.29.7"
-    "@react-native/codegen": "npm:0.86.0"
-    "@react-native/metro-config": "npm:0.86.0"
-    "@types/jest": "npm:29.5.14"
-    "@types/react": "npm:19.2.17"
-    babel-preset-expo: "npm:~57.0.0"
-    eslint: "npm:9.39.4"
-    eslint-config-expo: "npm:~57.0.0"
-    expo-module-scripts: "npm:56.0.3"
-    jest: "npm:29.7.0"
-    prettier: "npm:3.9.4"
-    react: "npm:19.2.3"
-    react-native: "npm:0.86.0"
-    react-native-reanimated: "npm:4.5.0"
-    react-native-worklets: "npm:0.10.0"
-    react-refresh: "npm:0.18.0"
-    react-test-renderer: "npm:19.2.3"
-    typescript: "npm:6.0.3"
-  peerDependencies:
-    react: ">=19.2.0 <20"
-    react-native: ">=0.86.0 <0.87.0"
-    react-native-reanimated: ">=4.5.0 <5"
-    react-native-worklets: ">=0.10.0 <1"
-  peerDependenciesMeta:
-    react-native-reanimated:
-      optional: true
-    react-native-worklets:
-      optional: true
-  languageName: unknown
-  linkType: soft
 
 "react-native-worklets@npm:0.10.0":
   version: 0.10.0
