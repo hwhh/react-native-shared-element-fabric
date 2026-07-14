@@ -6,6 +6,16 @@ All notable changes to this fork are documented here. This project adheres to
 `0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
+## [0.9.0-rc0-fabric.5] - 2026-07-14
+
+### Fixed
+
+- Android lifecycle events now leave Fabric mount transactions through one
+  immutable FIFO. Restoration acknowledgements can no longer be delivered to a
+  stale event emitter or overtaken by readiness from a replacement session.
+- Native teardown cancels the exact pending lifecycle drain before restoring
+  endpoint visibility without emitting into a disposed view.
+
 ## [0.9.0-rc0-fabric.4] - 2026-07-13
 
 ### Fixed

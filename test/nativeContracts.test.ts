@@ -323,7 +323,7 @@ describe("native component contracts", () => {
     expect(transition).toContain("RNSharedElementGeometry.evaluateInto(");
     expect(transition).toContain("mFrameState.clipsContent");
     expect(transition).toContain("CAPTURE_TIMEOUT_MS = 1_250L");
-    expect(transition).toContain('emitLifecycle("capture-failed", reason)');
+    expect(transition).toContain('queueLifecycle("capture-failed", reason)');
     expect(transition).toContain("mCaptureFailureLatched");
     expect(transition).toContain(
       "mInitialLayoutPassCompleted = true;\n      updateCaptureDeadlines();",
@@ -334,6 +334,99 @@ describe("native component contracts", () => {
     expect(transition).not.toContain(
       "RNSharedElementStyle.getInterpolatedStyle(",
     );
+  });
+
+  it("queues immutable Android lifecycle snapshots outside Fabric prop transactions", () => {
+    const transition = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransition.java",
+      "utf8",
+    );
+    const restore = transition.slice(
+      transition.indexOf("private void restoreEndpoints(boolean acknowledge)"),
+      transition.indexOf("private void showRenderer()"),
+    );
+    const lifecycle = transition.slice(
+      transition.indexOf("private static final class IdentitySnapshot"),
+      transition.indexOf("static private RectF getClipInsets"),
+    );
+    const queue = lifecycle.slice(
+      lifecycle.indexOf("private void queueLifecycle("),
+      lifecycle.indexOf("private void drainLifecycle()"),
+    );
+    const drain = lifecycle.slice(
+      lifecycle.indexOf("private void drainLifecycle()"),
+      lifecycle.indexOf("private void cancelPendingLifecycle()"),
+    );
+    const cancel = transition.slice(
+      transition.indexOf("private void cancelCaptureTracking()"),
+      transition.indexOf("private void resetReadiness()"),
+    );
+    const release = transition.slice(
+      transition.indexOf("void releaseData()"),
+      transition.indexOf("RNSharedElementNodeManager getNodeManager()"),
+    );
+    const commit = transition.slice(
+      transition.indexOf("void commitPendingProps()"),
+      transition.indexOf("private void updateNodeVisibility()"),
+    );
+
+    const reveal = restore.indexOf("item.setHidden(false)");
+    const hideClone = restore.indexOf("hideRenderer()");
+    const markOneShot = restore.indexOf("mRestoredEmitted = true");
+    const queueAck = restore.indexOf('queueLifecycle("restored", "")');
+    expect(reveal).toBeGreaterThan(-1);
+    expect(hideClone).toBeGreaterThan(reveal);
+    expect(markOneShot).toBeGreaterThan(hideClone);
+    expect(queueAck).toBeGreaterThan(markOneShot);
+
+    const snapshot = queue.indexOf("currentLifecycleSnapshot(phase, reason)");
+    const enqueue = queue.indexOf("mPendingLifecycle.add(snapshot)");
+    const post = queue.indexOf("mMainHandler.post(mLifecycleDrainRunnable)");
+    expect(snapshot).toBeGreaterThan(-1);
+    expect(enqueue).toBeGreaterThan(snapshot);
+    expect(post).toBeGreaterThan(enqueue);
+    expect(queue).not.toContain("dispatchLifecycle(");
+
+    const poll = drain.indexOf("mPendingLifecycle.poll()");
+    const dispatch = drain.indexOf("dispatchLifecycle(snapshot)");
+    expect(poll).toBeGreaterThan(-1);
+    expect(dispatch).toBeGreaterThan(poll);
+    expect(lifecycle).toContain("final int transitionId");
+    expect(lifecycle).toContain("final IdentitySnapshot startIdentity");
+    expect(lifecycle).toContain("final IdentitySnapshot endIdentity");
+    expect(lifecycle).toContain(
+      'eventData.putInt("transitionId", snapshot.transitionId)',
+    );
+    expect(lifecycle).toContain(
+      'eventData.putMap("startNode", identityData(snapshot.startIdentity))',
+    );
+    expect(lifecycle).toContain(
+      'eventData.putMap("endNode", identityData(snapshot.endIdentity))',
+    );
+    expect(lifecycle).not.toContain("identityData(mItems");
+
+    // Capture cancellation owns only its named timeout, so queued events from
+    // an older session cannot be erased or overtaken by the next commit.
+    expect(cancel).toContain(
+      "mMainHandler.removeCallbacks(mCaptureTimeoutRunnable)",
+    );
+    expect(cancel).not.toContain("removeCallbacksAndMessages");
+    expect(cancel).not.toContain("mLifecycleDrainRunnable");
+    expect(cancel).not.toContain("mPendingLifecycle");
+
+    const releaseCancel = release.indexOf("cancelPendingLifecycle()");
+    const releaseRestore = release.indexOf("restoreEndpoints(false)");
+    expect(releaseCancel).toBeGreaterThan(-1);
+    expect(releaseRestore).toBeGreaterThan(releaseCancel);
+    expect(transition.match(/cancelPendingLifecycle\(\)/g)).toHaveLength(2);
+
+    const oldSessionRestore = commit.indexOf("restoreEndpoints(true)");
+    const adoptTransition = commit.indexOf("mTransitionId = nextTransitionId");
+    expect(oldSessionRestore).toBeGreaterThan(-1);
+    expect(adoptTransition).toBeGreaterThan(oldSessionRestore);
+    expect(commit).not.toContain("dispatchLifecycle(");
+    expect(transition).not.toContain("emitLifecycle(");
+    expect(transition.match(/dispatchLifecycle\(/g)).toHaveLength(2);
   });
 
   it("aligns Android mount retries to one lifecycle-safe UI frame callback", () => {

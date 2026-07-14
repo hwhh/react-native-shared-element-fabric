@@ -7,7 +7,7 @@ The platform-neutral iOS source contracts run on every host. The same gate also
 compiles and executes the pure CoreGraphics/Foundation native tests on Darwin.
 
 `publish.yml` runs the same immutable install and complete verification gate for
-version tags such as `v0.9.0-rc0-fabric.4`. It rejects stable or mismatched tags,
+version tags such as `v0.9.0-rc0-fabric.5`. It rejects stable or mismatched tags,
 then publishes the scoped package privately to GitHub Packages with the
 repository's short-lived `GITHUB_TOKEN` and the `prerelease` npm tag.
 

@@ -1,5 +1,6 @@
 package com.ijzerenhein.sharedelement;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 
 import android.annotation.SuppressLint;
@@ -63,8 +64,14 @@ public class RNSharedElementTransition extends ViewGroup {
   private final ArrayList<RNSharedElementTransitionItem> mItems = new ArrayList<>();
   private final RNSharedElementNode[] mPendingNodes = new RNSharedElementNode[2];
   private final boolean[] mHasPendingNode = new boolean[2];
-  private final Handler mCaptureHandler = new Handler(Looper.getMainLooper());
+  private final Handler mMainHandler = new Handler(Looper.getMainLooper());
   private final Runnable mCaptureTimeoutRunnable = this::checkCaptureDeadlines;
+  // All view-manager commits, capture completions, and lifecycle draining are
+  // confined to the main looper. One immutable FIFO keeps events out of Fabric
+  // mount transactions without allowing a newer session to overtake restore.
+  private final ArrayDeque<LifecycleSnapshot> mPendingLifecycle = new ArrayDeque<>();
+  private final Runnable mLifecycleDrainRunnable = this::drainLifecycle;
+  private boolean mLifecycleDrainScheduled = false;
   private final int[] mParentOffset = new int[2];
   // Reusable scratch rects, mutated and fully consumed within a single updateLayout
   // pass, to avoid per-frame heap allocations during the (per-frame) animation.
@@ -117,7 +124,8 @@ public class RNSharedElementTransition extends ViewGroup {
   }
 
   void releaseData() {
-    restoreEndpoints();
+    cancelPendingLifecycle();
+    restoreEndpoints(false);
     for (int index = 0; index < mPendingNodes.length; index++) {
       if (mHasPendingNode[index] && mPendingNodes[index] != null) {
         mNodeManager.release(mPendingNodes[index]);
@@ -183,7 +191,7 @@ public class RNSharedElementTransition extends ViewGroup {
 
     if (mSessionCommitted && mActive && (transitionChanged || !nextActive)) {
       // Restore and acknowledge the old session before adopting the new ID.
-      restoreEndpoints();
+      restoreEndpoints(true);
     }
 
     mTransitionId = nextTransitionId;
@@ -651,7 +659,7 @@ public class RNSharedElementTransition extends ViewGroup {
   }
 
   private void updateCaptureDeadlines() {
-    mCaptureHandler.removeCallbacks(mCaptureTimeoutRunnable);
+    mMainHandler.removeCallbacks(mCaptureTimeoutRunnable);
     if (!mActive || !mInitialLayoutPassCompleted || mCaptureFailureLatched) return;
 
     long nowMs = SystemClock.uptimeMillis();
@@ -672,7 +680,7 @@ public class RNSharedElementTransition extends ViewGroup {
     }
 
     if (earliestDeadlineMs != Long.MAX_VALUE) {
-      mCaptureHandler.postDelayed(
+      mMainHandler.postDelayed(
               mCaptureTimeoutRunnable,
               Math.max(1L, earliestDeadlineMs - nowMs));
     }
@@ -686,13 +694,13 @@ public class RNSharedElementTransition extends ViewGroup {
     if (mCaptureFailureLatched && mFailedTransitionId == mTransitionId) return;
     mCaptureFailureLatched = true;
     mFailedTransitionId = mTransitionId;
-    emitLifecycle("capture-failed", reason);
+    queueLifecycle("capture-failed", reason);
     mActive = false;
-    restoreEndpoints();
+    restoreEndpoints(true);
   }
 
   private void cancelCaptureTracking() {
-    mCaptureHandler.removeCallbacks(mCaptureTimeoutRunnable);
+    mMainHandler.removeCallbacks(mCaptureTimeoutRunnable);
     for (RNSharedElementTransitionItem item : mItems) {
       item.cancelRequests();
       item.clearCaptureDeadline();
@@ -716,11 +724,11 @@ public class RNSharedElementTransition extends ViewGroup {
 
     if (startPresent && startReady && !mStartReadyEmitted) {
       mStartReadyEmitted = true;
-      emitLifecycle("start-ready", "");
+      queueLifecycle("start-ready", "");
     }
     if (endPresent && endReady && !mEndReadyEmitted) {
       mEndReadyEmitted = true;
-      emitLifecycle("end-ready", "");
+      queueLifecycle("end-ready", "");
     }
     boolean lifecycleReady =
         (startPresent || endPresent)
@@ -728,17 +736,17 @@ public class RNSharedElementTransition extends ViewGroup {
             && (!endPresent || endReady);
     if (lifecycleReady && !mReadyEmitted) {
       mReadyEmitted = true;
-      emitLifecycle("ready", "");
+      queueLifecycle("ready", "");
     }
   }
 
-  private void restoreEndpoints() {
+  private void restoreEndpoints(boolean acknowledge) {
     cancelCaptureTracking();
     for (RNSharedElementTransitionItem item : mItems) item.setHidden(false);
     hideRenderer();
     if (!mRestoredEmitted) {
       mRestoredEmitted = true;
-      emitLifecycle("restored", "");
+      if (acknowledge) queueLifecycle("restored", "");
     }
   }
 
@@ -760,40 +768,118 @@ public class RNSharedElementTransition extends ViewGroup {
     }
   }
 
-  private static WritableMap identityData(RNSharedElementTransitionItem item) {
-    WritableMap identity = Arguments.createMap();
+  private static final class IdentitySnapshot {
+    final int nodeHandle;
+    final int surfaceId;
+    final int mountGeneration;
+
+    IdentitySnapshot(int nodeHandle, int surfaceId, int mountGeneration) {
+      this.nodeHandle = nodeHandle;
+      this.surfaceId = surfaceId;
+      this.mountGeneration = mountGeneration;
+    }
+  }
+
+  private static final class LifecycleSnapshot {
+    final int eventSurfaceId;
+    final int viewTag;
+    final int transitionId;
+    final String phase;
+    final String reason;
+    final IdentitySnapshot startIdentity;
+    final IdentitySnapshot endIdentity;
+
+    LifecycleSnapshot(
+            int eventSurfaceId,
+            int viewTag,
+            int transitionId,
+            String phase,
+            String reason,
+            IdentitySnapshot startIdentity,
+            IdentitySnapshot endIdentity) {
+      this.eventSurfaceId = eventSurfaceId;
+      this.viewTag = viewTag;
+      this.transitionId = transitionId;
+      this.phase = phase;
+      this.reason = reason;
+      this.startIdentity = startIdentity;
+      this.endIdentity = endIdentity;
+    }
+  }
+
+  private static IdentitySnapshot identitySnapshot(RNSharedElementTransitionItem item) {
     RNSharedElementNode node = item.getNode();
     if (node == null) {
-      identity.putInt("nodeHandle", 0);
-      identity.putInt("surfaceId", 0);
-      identity.putInt("mountGeneration", 0);
-      return identity;
+      return new IdentitySnapshot(0, 0, 0);
     }
     RNSharedElementNodeKey key = node.getKey();
-    identity.putInt("nodeHandle", key.reactTag);
-    identity.putInt("surfaceId", key.surfaceId);
-    identity.putInt("mountGeneration", key.mountGeneration);
+    return new IdentitySnapshot(key.reactTag, key.surfaceId, key.mountGeneration);
+  }
+
+  private static WritableMap identityData(IdentitySnapshot snapshot) {
+    WritableMap identity = Arguments.createMap();
+    identity.putInt("nodeHandle", snapshot.nodeHandle);
+    identity.putInt("surfaceId", snapshot.surfaceId);
+    identity.putInt("mountGeneration", snapshot.mountGeneration);
     return identity;
   }
 
-  private void emitLifecycle(String phase, String reason) {
-    if (getId() == View.NO_ID) return;
+  private static WritableMap lifecycleData(LifecycleSnapshot snapshot) {
+    WritableMap eventData = Arguments.createMap();
+    eventData.putInt("transitionId", snapshot.transitionId);
+    eventData.putString("phase", snapshot.phase);
+    eventData.putString("reason", snapshot.reason);
+    eventData.putMap("startNode", identityData(snapshot.startIdentity));
+    eventData.putMap("endNode", identityData(snapshot.endIdentity));
+    return eventData;
+  }
+
+  private void dispatchLifecycle(LifecycleSnapshot snapshot) {
     ReactContext reactContext = (ReactContext) getContext();
     EventDispatcher dispatcher = UIManagerHelper.getEventDispatcherForReactTag(
             reactContext,
-            getId());
+            snapshot.viewTag);
     if (dispatcher == null) return;
-
-    WritableMap eventData = Arguments.createMap();
-    eventData.putInt("transitionId", mTransitionId);
-    eventData.putString("phase", phase);
-    eventData.putString("reason", reason);
-    eventData.putMap("startNode", identityData(mItems.get(Item.START.getValue())));
-    eventData.putMap("endNode", identityData(mItems.get(Item.END.getValue())));
     dispatcher.dispatchEvent(new OnSharedElementLifecycleEvent(
+            snapshot.eventSurfaceId,
+            snapshot.viewTag,
+            lifecycleData(snapshot)));
+  }
+
+  private LifecycleSnapshot currentLifecycleSnapshot(String phase, String reason) {
+    int viewTag = getId();
+    if (viewTag == View.NO_ID) return null;
+    return new LifecycleSnapshot(
             UIManagerHelper.getSurfaceId(this),
-            getId(),
-            eventData));
+            viewTag,
+            mTransitionId,
+            phase,
+            reason,
+            identitySnapshot(mItems.get(Item.START.getValue())),
+            identitySnapshot(mItems.get(Item.END.getValue())));
+  }
+
+  private void queueLifecycle(String phase, String reason) {
+    LifecycleSnapshot snapshot = currentLifecycleSnapshot(phase, reason);
+    if (snapshot == null) return;
+    mPendingLifecycle.add(snapshot);
+    if (mLifecycleDrainScheduled) return;
+    mLifecycleDrainScheduled = mMainHandler.post(mLifecycleDrainRunnable);
+    if (!mLifecycleDrainScheduled) mPendingLifecycle.clear();
+  }
+
+  private void drainLifecycle() {
+    LifecycleSnapshot snapshot;
+    while ((snapshot = mPendingLifecycle.poll()) != null) {
+      dispatchLifecycle(snapshot);
+    }
+    mLifecycleDrainScheduled = false;
+  }
+
+  private void cancelPendingLifecycle() {
+    mMainHandler.removeCallbacks(mLifecycleDrainRunnable);
+    mPendingLifecycle.clear();
+    mLifecycleDrainScheduled = false;
   }
 
   static private RectF getClipInsets(RectF out, RectF layout, RectF clippedLayout) {

@@ -94,18 +94,22 @@ the host's latest requested visibility exactly once.
 
 A coordinated session is atomic across all of its elements:
 
-1. mount every native transition with one positive `transitionId`;
+1. mount every native transition with one fresh positive `transitionId`;
 2. wait for every `start-ready` event;
 3. dispatch the single claimed navigation callback;
 4. bind generation-matched destinations and wait for every `ready` event;
 5. drive every transition with the same progress value;
-6. set every transition inactive together;
-7. wait for every `restored` event before accepting another request.
+6. set every transition inactive together while keeping its native view mounted;
+7. wait for every `restored` event before unmounting or accepting another request.
 
 Capture failure, endpoint replacement, and bounded deadlines move the session to
 restoration. Events whose session or endpoint tuple no longer matches are
 ignored. Navigation callbacks are claimed before invocation, so errors and late
 events cannot double-dispatch an action.
+
+On Android, lifecycle payloads are captured as immutable scalar snapshots and
+drained in FIFO order after the Fabric mount transaction. Teardown cancels that
+named drain before the native event emitter is disposed.
 
 ## Navigation adapters
 

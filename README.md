@@ -78,7 +78,7 @@ the consuming repository's `GITHUB_TOKEN` after granting that repository package
 access. Install the pinned prerelease:
 
 ```bash
-yarn add @hwhh/react-native-shared-element@0.9.0-rc0-fabric.4
+yarn add @hwhh/react-native-shared-element@0.9.0-rc0-fabric.5
 ```
 
 Do not install the unscoped `react-native-shared-element` package: that name resolves to
