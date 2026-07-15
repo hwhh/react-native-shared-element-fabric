@@ -20,6 +20,11 @@ typedef NS_ENUM(NSInteger, RNSharedElementAnimation) {
     RNSharedElementAnimationFadeOut = 3
 };
 
+typedef NS_ENUM(NSInteger, RNSharedElementMoveContent) {
+    RNSharedElementMoveContentStart = 0,
+    RNSharedElementMoveContentEnd = 1
+};
+
 typedef NS_ENUM(NSInteger, RNSharedElementResize) {
     RNSharedElementResizeAuto = 0,
     RNSharedElementResizeStretch = 1,

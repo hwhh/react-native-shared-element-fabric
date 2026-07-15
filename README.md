@@ -43,13 +43,13 @@ Paper is not shipped or supported. New Architecture is a hard requirement.
 
 ### Requirements
 
-| Requirement       | Value                                                                 |
-| ----------------- | --------------------------------------------------------------------- |
-| Architecture      | New Architecture (Fabric) — required                                  |
-| React Native      | 0.86 (validated on Expo SDK 57)                                       |
-| iOS               | Deployment target **16.4** minimum                                    |
+| Requirement       | Value                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------- |
+| Architecture      | New Architecture (Fabric) — required                                                        |
+| React Native      | 0.86 (validated on Expo SDK 57)                                                             |
+| iOS               | Deployment target **16.4** minimum                                                          |
 | C++               | **C++20** (`CLANG_CXX_LANGUAGE_STANDARD = c++20`) — pulled in by the React renderer headers |
-| Peer dependencies | `react`, `react-native`                                               |
+| Peer dependencies | `react`, `react-native`                                                                     |
 
 ### Installation
 
@@ -78,7 +78,7 @@ the consuming repository's `GITHUB_TOKEN` after granting that repository package
 access. Install the pinned prerelease:
 
 ```bash
-yarn add @hwhh/react-native-shared-element@0.9.0-rc0-fabric.5
+yarn add @hwhh/react-native-shared-element@0.9.0-rc0-fabric.6
 ```
 
 Do not install the unscoped `react-native-shared-element` package: that name resolves to
@@ -112,10 +112,10 @@ The native view is described by a codegen spec. The relevant `package.json` fiel
     "ios": {
       "componentProvider": {
         "RNSharedElementHost": "RNSharedElementHostComponentView",
-        "RNSharedElementTransition": "RNSharedElementTransitionComponentView"
-      }
-    }
-  }
+        "RNSharedElementTransition": "RNSharedElementTransitionComponentView",
+      },
+    },
+  },
 }
 ```
 
@@ -148,8 +148,8 @@ If you are coming from the upstream (old-architecture) package:
    with **C++20**.
 3. **Existing primitive usage remains compatible** — `<SharedElement>`,
    `<SharedElementTransition>` and `nodeFromRef` retain the upstream API. New coordinators
-   can additionally use `transitionId`, `active`, and `onLifecycle` for deterministic
-   session ownership.
+   can additionally use `transitionId`, `active`, `retainCapture`, `refreshRetainedEnd`,
+   `concealStart`, `moveContent`, and `onLifecycle` for deterministic session ownership.
 4. **`react-native reset-cache` / clean pods.** Reinstall pods so the codegen build phase
    regenerates `RNSharedElementSpec`.
 5. If you retain the legacy JS-stack adapter, use its documented transform-free screen
@@ -168,7 +168,9 @@ package, which does not own the deterministic native-stack handoff described her
   a real surface/tag change creates the next generation.
 - **Session-owned lifecycle.** `transitionId`, `active`, and `onLifecycle` expose bounded
   capture readiness, capture failure, and restoration without inferring native state from
-  animation progress. Semantic endpoint invalidation is owned by the coordinator.
+  animation progress. `retainCapture` can keep one fully-ready session dormant for an
+  interactive reverse after a route detaches. Semantic endpoint invalidation is owned by
+  the coordinator.
 - **Immutable content.** Native image and subtree adapters capture once per session. The
   frame renderer never traverses or mutates a live React view or Fresco hierarchy.
 - **Driver-neutral rendering.** The root export retains RN Animated native-driver support;
@@ -377,16 +379,42 @@ The `<SharedElementTransition>` component executes a shared element transition n
 
 #### Props
 
-| Property    | Type                                                       | Description                                                                                                |
-| ----------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `start`     | `{ node: SharedElementNode, ancestor: SharedElementNode }` | Start node- and ancestor                                                                                   |
-| `end`       | `{ node: SharedElementNode, ancestor: SharedElementNode }` | End node- and ancestor                                                                                     |
-| `position`  | `number` \| `Animated.Value`                               | Interpolated position (0..1), between the start- and end nodes                                             |
-| `animation` | [SharedElementAnimation](#sharedelementanimation)          | Type of animation, e.g. move start element or cross-fade between start- and end elements (default = `move`) |
-| `resize`    | [SharedElementResize](#sharedelementresize)                | Resize behavior (default = `auto`)                                                                         |
-| `align`     | [SharedElementAlign](#sharedelementalign)                  | Alignment behavior (default = `auto`)                                                                      |
-| `debug`     | `boolean`                                                  | Renders debug overlays for diagnosing measuring and animations                                             |
-| `onMeasure` | `function`                                                 | Event handler that is called when nodes have been measured and snapshotted                                 |
+| Property             | Type                                                       | Description                                                                                                 |
+| -------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `start`              | `{ node: SharedElementNode, ancestor: SharedElementNode }` | Start node- and ancestor                                                                                    |
+| `end`                | `{ node: SharedElementNode, ancestor: SharedElementNode }` | End node- and ancestor                                                                                      |
+| `position`           | `number` \| `Animated.Value`                               | Interpolated position (0..1), between the start- and end nodes                                              |
+| `transitionId`       | `number`                                                   | Stable native session identity used to reject callbacks from superseded transitions                         |
+| `active`             | `boolean`                                                  | Restores native endpoints when false while keeping the lifecycle emitter mounted                            |
+| `retainCapture`      | `boolean`                                                  | Opt-in retention of a fully-ready inactive capture for same-session reactivation (default = `false`)        |
+| `refreshRetainedEnd` | `boolean`                                                  | Refresh an attached END on retained reactivation while keeping START pinned (default = `false`)             |
+| `concealStart`       | `boolean`                                                  | Lease START invisible while its clone renders; false leaves the real START visible (default = `true`)       |
+| `animation`          | [SharedElementAnimation](#sharedelementanimation)          | Type of animation, e.g. move start element or cross-fade between start- and end elements (default = `move`) |
+| `moveContent`        | `"start"` \| `"end"`                                       | Immutable endpoint pixels rendered by `move`; geometry still interpolates START -> END (default = `start`)  |
+| `resize`             | [SharedElementResize](#sharedelementresize)                | Resize behavior (default = `auto`)                                                                          |
+| `align`              | [SharedElementAlign](#sharedelementalign)                  | Alignment behavior (default = `auto`)                                                                       |
+| `debug`              | `boolean`                                                  | Renders debug overlays for diagnosing measuring and animations                                              |
+| `onMeasure`          | `function`                                                 | Event handler that is called when nodes have been measured and snapshotted                                  |
+| `onLifecycle`        | `function`                                                 | Session-scoped readiness, failure, and restoration callback                                                 |
+
+With `retainCapture`, deactivation still restores both real endpoints immediately. Native
+keeps descriptors only when every configured endpoint is ready. Reactivating the same
+`transitionId` and endpoint identities always reuses the pinned START. END is reused by
+default; with `refreshRetainedEnd`, an attached END is recaptured and `ready` waits for
+that refresh, while a detached END still reuses its descriptor. A new identity, capture
+failure, or `retainCapture={false}` releases the retained content.
+
+`concealStart` controls only the real START endpoint's visibility lease. It does not
+change capture, readiness, geometry, or clone rendering. This lets a coordinator keep a
+persistent gesture-owning navigator host visible during an interactive reverse while
+ordinary semantic and surface elements retain the default concealment behavior.
+
+`moveContent` separates pixel identity from direction. The default `"start"` preserves
+upstream MOVE behavior. A retained reverse can set `moveContent="end"`, refresh END, and
+drive the same progress value from 1 back to 0. Native then flies the current detail
+pixels over END -> START geometry without swapping endpoint identities or recapturing the
+list card. If the selected endpoint is absent, MOVE falls back to the sole available
+content so one-sided transitions remain compatible.
 
 ### Transitions effects
 
@@ -405,12 +433,12 @@ In this case you can use `resize="clip"` and `align="left-top"` to create a text
 
 #### SharedElementAnimation
 
-| Animation  | Description                                                                           |
-| ---------- | ------------------------------------------------------------------------------------- |
-| `move`     | Moves the start element to the end position                                           |
-| `fade`     | Cross-fades between the start- and end elements                                       |
-| `fade-in`  | Fade-in the end element coming from the start position (start element is not visible) |
-| `fade-out` | Fade-out the start element to the end position (end element is not visible)           |
+| Animation  | Description                                                                                                  |
+| ---------- | ------------------------------------------------------------------------------------------------------------ |
+| `move`     | Moves one immutable endpoint's pixels between the endpoint positions (`moveContent` selects the pixel owner) |
+| `fade`     | Cross-fades between the start- and end elements                                                              |
+| `fade-in`  | Fade-in the end element coming from the start position (start element is not visible)                        |
+| `fade-out` | Fade-out the start element to the end position (end element is not visible)                                  |
 
 #### SharedElementResize
 

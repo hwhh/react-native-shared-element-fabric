@@ -59,11 +59,13 @@ public class RNSharedElementPlaneMathTest {
   @Test
   public void chromeIsOwnedByExactlyOnePlane() {
     assertEquals(1.0f, RNSharedElementPlaneMath.chromeOpacity(
-        RNSharedElementAnimation.FADE, 0.5f, false, false), EPSILON);
+        RNSharedElementAnimation.FADE, 0.5f, false, false, false), EPSILON);
     assertEquals(0.5f, RNSharedElementPlaneMath.chromeOpacity(
-        RNSharedElementAnimation.FADE, 0.5f, true, false), EPSILON);
+        RNSharedElementAnimation.FADE, 0.5f, true, false, false), EPSILON);
     assertEquals(0.0f, RNSharedElementPlaneMath.chromeOpacity(
-        RNSharedElementAnimation.FADE, 0.5f, true, true), EPSILON);
+        RNSharedElementAnimation.FADE, 0.5f, true, true, false), EPSILON);
+    assertEquals(0.0f, RNSharedElementPlaneMath.chromeOpacity(
+        RNSharedElementAnimation.MOVE, 0.5f, false, true, true), EPSILON);
   }
 
   @Test

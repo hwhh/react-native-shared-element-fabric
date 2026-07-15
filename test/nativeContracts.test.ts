@@ -120,9 +120,160 @@ describe("native component contracts", () => {
 
     expect(manager).toContain("view.setPendingTransitionId(transitionId)");
     expect(manager).toContain("view.setPendingActive(active)");
+    expect(manager).toContain("view.setPendingRetainCapture(retainCapture)");
+    expect(manager).toContain(
+      "view.setPendingRefreshRetainedEnd(refreshRetainedEnd)",
+    );
+    expect(manager).toContain("view.setPendingConcealStart(concealStart)");
+    expect(manager).toContain("view.setMoveContent(");
     expect(manager).toContain("view.commitPendingProps()");
     expect(transition).toContain("boolean mSessionCommitted = false");
+    expect(transition).toContain("boolean mRetainCapture = false");
     expect(transition).not.toContain("void setActive(final boolean active)");
+  });
+
+  it("selects MOVE pixel ownership explicitly and identically on both platforms", () => {
+    const spec = readFileSync(
+      "src/specs/RNSharedElementTransitionNativeComponent.ts",
+      "utf8",
+    );
+    const renderer = readFileSync(
+      "src/internal/SharedElementTransitionRenderer.tsx",
+      "utf8",
+    );
+    const iosComponent = readFileSync(
+      "ios/RNSharedElementTransitionComponentView.mm",
+      "utf8",
+    );
+    const iosTransition = readFileSync(
+      "ios/RNSharedElementTransition.m",
+      "utf8",
+    );
+    const androidManager = readFileSync(
+      "android/src/newarch/java/com/ijzerenhein/sharedelement/RNSharedElementTransitionManager.java",
+      "utf8",
+    );
+    const androidTransition = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransition.java",
+      "utf8",
+    );
+
+    expect(spec).toContain("moveContent?: WithDefault<Int32, 0>");
+    expect(renderer).toContain('moveContent = "start"');
+    expect(renderer).toContain(
+      "moveContent={nativeMoveContentType[moveContent]}",
+    );
+    expect(iosComponent).toContain(
+      "_transition.moveContent = (RNSharedElementMoveContent)newProps.moveContent",
+    );
+    expect(iosTransition).toContain("RNSharedElementMoveUsesEndContent(");
+    expect(iosTransition).toContain(
+      "moveContent == RNSharedElementMoveContentEnd || startContent == nil",
+    );
+    expect(iosTransition).toMatch(
+      /contentView1\.frame = moveUsesEndContent\s*\? geometryFrame\.endContent\s*: geometryFrame\.startContent/,
+    );
+    expect(androidManager).toContain("RNSharedElementMoveContent.values()");
+    expect(androidTransition).toContain(
+      "mMoveContent = RNSharedElementMoveContent.START",
+    );
+    expect(androidTransition).toContain(
+      "mMoveContent == RNSharedElementMoveContent.END || startContent == null",
+    );
+    expect(androidTransition).toContain(
+      "mAnimation == RNSharedElementAnimation.MOVE && moveUsesEndContent",
+    );
+  });
+
+  it("retains only ready native captures and optionally refreshes attached END symmetrically", () => {
+    const spec = readFileSync(
+      "src/specs/RNSharedElementTransitionNativeComponent.ts",
+      "utf8",
+    );
+    const iosComponent = readFileSync(
+      "ios/RNSharedElementTransitionComponentView.mm",
+      "utf8",
+    );
+    const iosTransition = readFileSync(
+      "ios/RNSharedElementTransition.m",
+      "utf8",
+    );
+    const iosItem = readFileSync("ios/RNSharedElementTransitionItem.m", "utf8");
+    const androidTransition = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransition.java",
+      "utf8",
+    );
+    const androidItem = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransitionItem.java",
+      "utf8",
+    );
+
+    expect(spec).toContain("retainCapture?: WithDefault<boolean, false>");
+    expect(spec).toContain("refreshRetainedEnd?: WithDefault<boolean, false>");
+    expect(spec).toContain("concealStart?: WithDefault<boolean, true>");
+    expect(iosComponent).toContain(
+      "_transition.retainCapture = newProps.retainCapture",
+    );
+    expect(iosTransition).toContain("BOOL canRetain = _retainCapture");
+    expect(iosTransition).toContain("[self isSessionReady]");
+    expect(iosTransition).toContain("[self prepareRetainedReactivation]");
+    expect(iosTransition).toContain("[self discardCapturedSession]");
+    expect(iosTransition).toContain(
+      "if (_refreshRetainedEnd && [endItem refreshForRetainedReactivation])",
+    );
+    const iosResume = iosTransition.slice(
+      iosTransition.lastIndexOf("- (void)prepareRetainedReactivation"),
+      iosTransition.lastIndexOf("- (BOOL)isEndpointReadyAtIndex"),
+    );
+    expect(iosResume).toContain("ITEM_END");
+    expect(iosResume).not.toContain("ITEM_START");
+    expect(iosItem).toContain("![_node isSourceAttached]");
+    expect(iosItem).toContain("[self restartSession]");
+
+    expect(androidTransition).toContain("boolean canRetain = activityChanged");
+    expect(androidTransition).toContain("&& isSessionReady()");
+    expect(androidTransition).toContain("prepareRetainedReactivation()");
+    expect(androidTransition).toContain("discardCapturedSession()");
+    expect(androidItem).toContain("!mNode.isSourceAttached()");
+    expect(androidItem).toContain("restartSession();");
+    const androidResume = androidTransition.slice(
+      androidTransition.indexOf("private void prepareRetainedReactivation()"),
+      androidTransition.indexOf("private void updateCaptureDeadlines()"),
+    );
+    expect(androidResume).toContain("Item.END.getValue()");
+    expect(androidResume).not.toContain("Item.START.getValue()");
+  });
+
+  it("keeps concealStart isolated to START visibility leasing", () => {
+    const iosTransition = readFileSync(
+      "ios/RNSharedElementTransition.m",
+      "utf8",
+    );
+    const androidTransition = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementTransition.java",
+      "utf8",
+    );
+    const iosSetter = iosTransition.slice(
+      iosTransition.indexOf("- (void)setConcealStart:"),
+      iosTransition.indexOf("- (void)setActive:"),
+    );
+    const androidVisibility = androidTransition.slice(
+      androidTransition.indexOf("private void updateNodeVisibility()"),
+      androidTransition.indexOf("private static boolean isItemReady"),
+    );
+
+    expect(iosSetter).toContain("[self updateNodeVisibility]");
+    expect(iosSetter).not.toContain("restartSession");
+    expect(iosSetter).not.toContain("requestStylesAndContent");
+    expect(iosTransition).toContain(
+      "if (item == startItem && !_concealStart) hidden = NO",
+    );
+    expect(androidVisibility).toContain(
+      "if (item == startItem && !mConcealStart) hidden = false",
+    );
+    expect(androidTransition).toContain(
+      "if (visibilityPolicyChanged) updateNodeVisibility()",
+    );
   });
 
   it("keeps the Fabric transition host frame immutable during progress", () => {
@@ -444,7 +595,9 @@ describe("native component contracts", () => {
     );
     expect(node).toContain("if (mRetryFrameCallback != this) return");
     expect(node).toContain("mRetryFrameCallback = null");
-    expect(node).toContain("Choreographer.getInstance().removeFrameCallback(callback)");
+    expect(node).toContain(
+      "Choreographer.getInstance().removeFrameCallback(callback)",
+    );
     expect(node).toContain("cancelRetryFrameIfIdle()");
     expect(node).toContain("cancelRetryFrame();\n      mView = null");
     expect(node.match(/postFrameCallback\(callback\)/g)).toHaveLength(1);
@@ -460,17 +613,24 @@ describe("native component contracts", () => {
     );
 
     expect(transition).toContain(
-      "boolean rendererReady = startReady || (startItem.getNode() == null && endReady)",
+      ": startReady || (startItem.getNode() == null && endReady)",
+    );
+    expect(transition).toContain(
+      "mRefreshingRetainedCapture\n            ? isSessionReady()",
     );
     expect(transition).toContain(
       "mSurfaceView.setRendererVisible(mActive && rendererReady)",
     );
     expect(transition).not.toContain("allPresentEndpointsReady");
-    expect(transition).toContain("boolean startPresent = startItem.getNode() != null");
-    expect(transition).toContain("boolean endPresent = endItem.getNode() != null");
+    expect(transition).toContain(
+      "boolean startPresent = startItem.getNode() != null",
+    );
+    expect(transition).toContain(
+      "boolean endPresent = endItem.getNode() != null",
+    );
     expect(transition).toContain("(startPresent || endPresent)");
-    expect(transition).toContain("(!startPresent || startReady)");
-    expect(transition).toContain("(!endPresent || endReady)");
+    expect(transition).toContain("(!startPresent || isItemReady(startItem))");
+    expect(transition).toContain("(!endPresent || isItemReady(endItem))");
   });
 
   it("falls back to baked Android snapshots for inseparable clipping and tint", () => {
@@ -479,9 +639,7 @@ describe("native component contracts", () => {
       "utf8",
     );
 
-    expect(content).toContain(
-      "RNSharedElementClipping.hasNonVisibleOverflow(",
-    );
+    expect(content).toContain("RNSharedElementClipping.hasNonVisibleOverflow(");
     expect(content).toContain("viewGroup.getClipBounds() != null");
     expect(content).toContain("child.getParent() != viewGroup");
     expect(content).toContain("imageView.getColorFilter() != null");

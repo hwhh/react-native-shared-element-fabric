@@ -23,6 +23,7 @@
 
 - (instancetype)initWithNodeManager:(RNSharedElementNodeManager*)nodeManager name:(NSString*)name isAncestor:(BOOL)isAncestor;
 - (void)restartSession;
+- (BOOL)refreshForRetainedReactivation;
 
 - (CGRect) contentLayoutForContent:(RNSharedElementContent*)content;
 - (CGRect) visibleLayoutForAncestor:(RNSharedElementTransitionItem*) ancestor;

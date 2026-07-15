@@ -4,6 +4,7 @@ import { DynamicColorIOS, PlatformColor } from "react-native";
 import {
   nativeAlignType,
   nativeAnimationType,
+  nativeMoveContentType,
   nativeResizeType,
   prepareNode,
 } from "../src/internal/transitionProps";
@@ -27,6 +28,10 @@ describe("native transition prop contract", () => {
       fade: 1,
       "fade-in": 2,
       "fade-out": 3,
+    });
+    expect(nativeMoveContentType).toEqual({
+      start: 0,
+      end: 1,
     });
     expect(nativeResizeType).toEqual({
       auto: 0,

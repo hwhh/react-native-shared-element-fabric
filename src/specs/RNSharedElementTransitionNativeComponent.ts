@@ -20,6 +20,10 @@ import type {
  * exact shape below before handing them to this component:
  *
  *  - nodePosition          Float, Animated-driven per frame (0..1)
+ *  - retainCapture        Bool, opt-in dormant descriptor retention
+ *  - refreshRetainedEnd   Bool, opt-in attached END recapture on reactivation
+ *  - concealStart         Bool, START endpoint visibility-lease policy
+ *  - moveContent          Int32 enum selecting START/END pixels for MOVE
  *  - animation/resize/align Int32 enum indices (JS maps the string unions)
  *  - startNode/endNode      nested objects; node AND ancestor ALWAYS present.
  *                           Absence is encoded with the sentinel nodeHandle:0
@@ -91,12 +95,16 @@ export type LifecycleEvent = Readonly<{
 }>;
 
 export interface NativeProps extends ViewProps {
-  // Animated-driven per frame (0..1). Optional primitive props MUST carry a
-  // codegen default via WithDefault; all four default to 0 per the contract.
+  // Animated-driven per frame (0..1). Optional primitive props carry explicit
+  // codegen defaults so both generated platforms share one wire contract.
   nodePosition?: WithDefault<Float, 0>;
   transitionId?: WithDefault<Int32, 0>;
   active?: WithDefault<boolean, true>;
+  retainCapture?: WithDefault<boolean, false>;
+  refreshRetainedEnd?: WithDefault<boolean, false>;
+  concealStart?: WithDefault<boolean, true>;
   animation?: WithDefault<Int32, 0>;
+  moveContent?: WithDefault<Int32, 0>;
   resize?: WithDefault<Int32, 0>;
   align?: WithDefault<Int32, 0>;
   // node AND ancestor are ALWAYS present (sentinel-driven absence), so these

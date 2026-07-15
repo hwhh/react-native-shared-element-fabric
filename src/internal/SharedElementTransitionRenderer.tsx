@@ -17,6 +17,7 @@ import { parseLifecycleEvent } from "./lifecycle";
 import {
   nativeAlignType,
   nativeAnimationType,
+  nativeMoveContentType,
   nativeResizeType,
   prepareNode,
 } from "./transitionProps";
@@ -76,7 +77,7 @@ function warnUnavailable() {
   if (availabilityWarningShown) return;
   availabilityWarningShown = true;
   console.warn(
-    "RNSharedElementTransition is unavailable. Install and rebuild @hwhh/react-native-shared-element in the host app."
+    "RNSharedElementTransition is unavailable. Install and rebuild @hwhh/react-native-shared-element in the host app.",
   );
 }
 
@@ -175,7 +176,11 @@ export function SharedElementTransitionRenderer({
   end = emptyEndpoint,
   transitionId = 0,
   active = true,
+  retainCapture = false,
+  refreshRetainedEnd = false,
+  concealStart = true,
   animation = "move",
+  moveContent = "start",
   resize = "auto",
   align = "auto",
   debug = false,
@@ -184,7 +189,7 @@ export function SharedElementTransitionRenderer({
   onLifecycle,
 }: RendererProps) {
   const measurementKey = `${transitionId}:${endpointIdentityKey(
-    start
+    start,
   )}->${endpointIdentityKey(end)}`;
   const [sessionMeasurements, setSessionMeasurements] =
     React.useState<SessionMeasurements>({ key: measurementKey, values: {} });
@@ -208,7 +213,7 @@ export function SharedElementTransitionRenderer({
       }
       onMeasure?.({ nativeEvent } satisfies SharedElementOnMeasureEvent);
     },
-    [debug, measurementKey, onMeasure]
+    [debug, measurementKey, onMeasure],
   );
 
   const onNativeLifecycle = React.useCallback(
@@ -216,7 +221,7 @@ export function SharedElementTransitionRenderer({
       const nativeEvent = parseLifecycleEvent(event.nativeEvent);
       if (nativeEvent) onLifecycle?.({ nativeEvent });
     },
-    [onLifecycle]
+    [onLifecycle],
   );
 
   React.useEffect(() => {
@@ -239,7 +244,11 @@ export function SharedElementTransitionRenderer({
         }}
         transitionId={transitionId}
         active={active}
+        retainCapture={retainCapture}
+        refreshRetainedEnd={refreshRetainedEnd}
+        concealStart={concealStart}
         animation={nativeAnimationType[animation]}
+        moveContent={nativeMoveContentType[moveContent]}
         resize={nativeResizeType[resize]}
         align={nativeAlignType[align]}
         onMeasureNode={debug || onMeasure ? onMeasureNode : undefined}

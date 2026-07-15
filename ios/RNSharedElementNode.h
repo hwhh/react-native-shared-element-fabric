@@ -26,6 +26,7 @@
                         view:(UIView*)view
                  styleConfig:(NSDictionary<NSString*, id>*)styleConfig;
 - (void)updateStyleConfig:(NSDictionary<NSString*, id>*)styleConfig;
+- (BOOL)isSourceAttached;
 
 - (RNSharedElementNodeRequest*)requestContent:(id<RNSharedElementDelegate>)delegate
                                         token:(id)token;

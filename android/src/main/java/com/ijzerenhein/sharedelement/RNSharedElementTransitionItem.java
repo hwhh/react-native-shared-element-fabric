@@ -103,6 +103,12 @@ class RNSharedElementTransitionItem {
     mCaptureDeadlineMs = 0L;
   }
 
+  boolean refreshForRetainedReactivation() {
+    if (mNode == null || !mNode.isSourceAttached()) return false;
+    restartSession();
+    return true;
+  }
+
   boolean getNeedsStyle() {
     return mNeedsStyle;
   }

@@ -77,6 +77,17 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
   return 1.0f;
 }
 
+static BOOL RNSharedElementMoveUsesEndContent(
+  RNSharedElementAnimation animation,
+  RNSharedElementMoveContent moveContent,
+  RNSharedElementContent* startContent,
+  RNSharedElementContent* endContent)
+{
+  return animation == RNSharedElementAnimationMove &&
+    endContent != nil &&
+    (moveContent == RNSharedElementMoveContentEnd || startContent == nil);
+}
+
 @interface RNSharedElementTransition ()
 - (void)setNode:(RNSharedElementNode*)node forItemAtIndex:(NSUInteger)index;
 - (void)reloadContentRenderers;
@@ -86,6 +97,9 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
 - (void)cancelCaptureTimer;
 - (void)cancelCaptureTracking;
 - (void)updateCaptureDeadlines;
+- (BOOL)isSessionReady;
+- (void)discardCapturedSession;
+- (void)prepareRetainedReactivation;
 - (BOOL)isEndpointReadyAtIndex:(NSUInteger)endpointIndex
                  ancestorIndex:(NSUInteger)ancestorIndex;
 @end
@@ -113,6 +127,8 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
   BOOL _restoredEmitted;
   BOOL _captureDeadlineScheduled;
   BOOL _captureFailureEmitted;
+  BOOL _captureRetained;
+  BOOL _refreshingRetainedCapture;
   NSUInteger _captureDeadlineGeneration;
   NSInteger _failedTransitionId;
   BOOL _startNodeConfigured;
@@ -134,7 +150,11 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
     _nodePosition = 0.0f;
     _transitionId = 0;
     _active = YES;
+    _retainCapture = NO;
+    _refreshRetainedEnd = NO;
+    _concealStart = YES;
     _animation = RNSharedElementAnimationMove;
+    _moveContent = RNSharedElementMoveContentStart;
     _resize = RNSharedElementResizeAuto;
     _align = RNSharedElementAlignAuto;
     _reactFrameSet = NO;
@@ -144,6 +164,8 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
     _startNodeConfigured = NO;
     _endNodeConfigured = NO;
     _captureFailureEmitted = NO;
+    _captureRetained = NO;
+    _refreshingRetainedCapture = NO;
     _captureDeadlineGeneration = 0;
     _failedTransitionId = NSNotFound;
     self.userInteractionEnabled = NO;
@@ -267,6 +289,10 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
 {
   RNSharedElementTransitionItem* item = [_items objectAtIndex:index];
   RNSharedElementNode* previousNode = item.node;
+  if (previousNode != node && (_captureRetained || _refreshingRetainedCapture)) {
+    // Retained pixels are valid only for the complete immutable endpoint set.
+    [self discardCapturedSession];
+  }
   if (previousNode != node) {
     [self cancelRequestsForItemAtIndex:index];
     _captureDeadlines[index] = 0;
@@ -290,6 +316,9 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
 {
   if (_startNodeConfigured == startConfigured &&
       _endNodeConfigured == endConfigured) return;
+  if (_captureRetained || _refreshingRetainedCapture) {
+    [self discardCapturedSession];
+  }
   if (_startNodeConfigured != startConfigured) {
     _captureDeadlines[ITEM_START] = 0;
   }
@@ -315,12 +344,16 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
   if (_transitionId == transitionId) return;
   [self cancelCaptureTracking];
   if (_active) [self restoreEndpoints];
+  [self discardCapturedSession];
   _transitionId = transitionId;
+  // Ancestor visibility is session-local. Recycled Fabric component views can
+  // keep the same endpoint objects while their route stacking reverses, so a
+  // previous session's compensation owner must never leak into this one.
+  _initialVisibleAncestorIndex = -1;
   _failedTransitionId = NSNotFound;
   _captureFailureEmitted = NO;
   _restoredEmitted = NO;
   [self resetReadiness];
-  for (RNSharedElementTransitionItem* item in _items) [item restartSession];
   if (_active) {
     _outerStyleView.hidden = NO;
     [self hostDidFinalizeProps];
@@ -328,6 +361,20 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
     [self updateNodeVisibility];
     [self updateLifecycle];
   }
+}
+
+- (void)setRetainCapture:(BOOL)retainCapture
+{
+  if (_retainCapture == retainCapture) return;
+  _retainCapture = retainCapture;
+  if (!retainCapture && !_active) [self discardCapturedSession];
+}
+
+- (void)setConcealStart:(BOOL)concealStart
+{
+  if (_concealStart == concealStart) return;
+  _concealStart = concealStart;
+  [self updateNodeVisibility];
 }
 
 - (void)setActive:(BOOL)active
@@ -338,17 +385,35 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
   if (active && _failedTransitionId == _transitionId) return;
   if (_active == active) return;
   _active = active;
+  // Activity reactivation starts a new render pass even when a retained
+  // descriptor is reused. Re-evaluate which ancestor is currently visible so
+  // reverse motion cannot inherit the opening session's transform basis.
+  _initialVisibleAncestorIndex = -1;
   if (!active) {
+    BOOL canRetain = _retainCapture &&
+      !_captureFailureEmitted &&
+      [self isSessionReady];
     [self cancelCaptureTracking];
     [self restoreEndpoints];
+    if (canRetain) {
+      _captureRetained = YES;
+      _refreshingRetainedCapture = NO;
+    } else {
+      [self discardCapturedSession];
+    }
     return;
   }
 
+  BOOL reuseRetainedCapture = _retainCapture && _captureRetained;
   _captureFailureEmitted = NO;
   _restoredEmitted = NO;
   [self resetReadiness];
-  for (RNSharedElementTransitionItem* item in _items) [item restartSession];
-  _outerStyleView.hidden = NO;
+  if (reuseRetainedCapture) {
+    [self prepareRetainedReactivation];
+  } else {
+    [self discardCapturedSession];
+  }
+  _outerStyleView.hidden = reuseRetainedCapture;
   [self hostDidFinalizeProps];
   [self updateStyle];
   [self updateNodeVisibility];
@@ -359,6 +424,16 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
 {
   if (_animation != animation) {
     _animation = animation;
+    [self reloadContentRenderers];
+    [self updateStyle];
+    [self updateNodeVisibility];
+  }
+}
+
+- (void)setMoveContent:(RNSharedElementMoveContent)moveContent
+{
+  if (_moveContent != moveContent) {
+    _moveContent = moveContent;
     [self reloadContentRenderers];
     [self updateStyle];
     [self updateNodeVisibility];
@@ -389,7 +464,18 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
                                     ancestorIndex:ITEM_START_ANCESTOR];
   BOOL endReady = [self isEndpointReadyAtIndex:ITEM_END
                                   ancestorIndex:ITEM_END_ANCESTOR];
-  BOOL rendererReady = startReady || (!_startNodeConfigured && endReady);
+  BOOL rendererReady = _refreshingRetainedCapture
+    ? [self isSessionReady]
+    : startReady || (!_startNodeConfigured && endReady);
+  // An explicitly configured END pixel owner is not interchangeable with
+  // START. Keep the clone hidden until END is immutable instead of briefly
+  // rendering START and snapping when the END capture arrives.
+  BOOL selectedContentReady =
+    _animation != RNSharedElementAnimationMove ||
+    _moveContent != RNSharedElementMoveContentEnd ||
+    !_endNodeConfigured ||
+    endReady;
+  rendererReady = rendererReady && selectedContentReady;
   _outerStyleView.hidden = !_active || !rendererReady;
   for (RNSharedElementTransitionItem* item in _items) {
     // Once source capture is immutable, keep the source leased and its clone
@@ -399,10 +485,46 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
       ? startReady
       : (item == endItem && endReady);
     BOOL hidden = _active && rendererReady && endpointReady;
+    if (item == startItem && !_concealStart) hidden = NO;
     if (hidden && (_animation == RNSharedElementAnimationFadeIn) && [item.name isEqualToString:@"startNode"]) hidden = NO;
     if (hidden && (_animation == RNSharedElementAnimationFadeOut) && [item.name isEqualToString:@"endNode"]) hidden = NO;
     item.hidden = hidden;
   }
+}
+
+- (BOOL)isSessionReady
+{
+  BOOL startReady = [self isEndpointReadyAtIndex:ITEM_START
+                                    ancestorIndex:ITEM_START_ANCESTOR];
+  BOOL endReady = [self isEndpointReadyAtIndex:ITEM_END
+                                  ancestorIndex:ITEM_END_ANCESTOR];
+  return (_startNodeConfigured || _endNodeConfigured) &&
+    (!_startNodeConfigured || startReady) &&
+    (!_endNodeConfigured || endReady);
+}
+
+- (void)discardCapturedSession
+{
+  _captureRetained = NO;
+  _refreshingRetainedCapture = NO;
+  for (RNSharedElementTransitionItem* item in _items) [item restartSession];
+  [self reloadContentRenderers];
+}
+
+- (void)prepareRetainedReactivation
+{
+  _captureRetained = NO;
+  _refreshingRetainedCapture = YES;
+  // START is the pinned visual origin and is never refreshed: native-stack can
+  // keep its host attached while moving or mutating the underlying route. END
+  // refresh is explicit, and only an attached END invalidates its descriptor.
+  RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
+  if (_refreshRetainedEnd && [endItem refreshForRetainedReactivation]) {
+    RNSharedElementTransitionItem* endAncestor =
+      [_items objectAtIndex:ITEM_END_ANCESTOR];
+    [endAncestor restartSession];
+  }
+  [self reloadContentRenderers];
 }
 
 - (BOOL)isEndpointReadyAtIndex:(NSUInteger)endpointIndex
@@ -632,20 +754,25 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
   RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
   RNSharedElementContent* startContent = startItem.content;
   RNSharedElementContent* endContent = endItem.content;
-  // MOVE preserves semantic START identity, but an intentionally absent START
-  // route is still valid. In that one-sided case END owns the sole pixel plane.
+  // MOVE defaults to semantic START identity. Reverse coordinators may
+  // explicitly select a freshly-captured END while retaining the same START ->
+  // END geometry; a one-sided transition still falls back to its sole content.
+  BOOL moveUsesEndContent = RNSharedElementMoveUsesEndContent(
+    _animation,
+    _moveContent,
+    startContent,
+    endContent
+  );
   RNSharedElementContent* primaryContent =
-    (_animation == RNSharedElementAnimationMove && startContent == nil)
-      ? endContent
-      : startContent;
+    moveUsesEndContent ? endContent : startContent;
 
   if ((primaryContent.type == RNSharedElementContentTypeSnapshotImage) ||
       (primaryContent.type == RNSharedElementContentTypeRawImage)) {
     [self updateViewWithImage:_primaryImageView image:(UIImage*)primaryContent.data];
   }
 
-  // MOVE has semantic identity: it renders START content for the full flight.
-  // Other modes render both endpoints and therefore need the secondary image.
+  // MOVE renders its explicit immutable pixel owner for the full flight. Other
+  // modes render both endpoints and therefore need the secondary image.
   if (_animation != RNSharedElementAnimationMove &&
       ((endContent.type == RNSharedElementContentTypeSnapshotImage) ||
        (endContent.type == RNSharedElementContentTypeRawImage))) {
@@ -1039,8 +1166,12 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
                    _nodePosition
                  )];
 
-  BOOL moveUsesEndContent =
-    _animation == RNSharedElementAnimationMove && startContent == nil;
+  BOOL moveUsesEndContent = RNSharedElementMoveUsesEndContent(
+    _animation,
+    _moveContent,
+    startContent,
+    endContent
+  );
   RNSharedElementContent* primaryContent = moveUsesEndContent
     ? endContent
     : startContent;

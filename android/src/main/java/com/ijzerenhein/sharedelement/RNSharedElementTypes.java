@@ -17,6 +17,21 @@ enum RNSharedElementAnimation {
   }
 }
 
+enum RNSharedElementMoveContent {
+  START(0),
+  END(1);
+
+  private final int value;
+
+  RNSharedElementMoveContent(final int newValue) {
+    value = newValue;
+  }
+
+  public int getValue() {
+    return value;
+  }
+}
+
 enum RNSharedElementResize {
   AUTO(0),
   STRETCH(1),

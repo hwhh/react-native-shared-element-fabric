@@ -208,6 +208,10 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
   // Deactivate before mutating any identity whenever the old active session is
   // ending. This restores its own endpoint generation and emits its lifecycle
   // payload before either a replacement session or inactive props are applied.
+  // Retention is applied first so deactivation uses the requested memory policy.
+  _transition.retainCapture = newProps.retainCapture;
+  _transition.refreshRetainedEnd = newProps.refreshRetainedEnd;
+  _transition.concealStart = newProps.concealStart;
   BOOL sessionChanged = _transition.transitionId != (NSInteger)newProps.transitionId;
   BOOL shouldDeactivate =
     _transition.isActive && (sessionChanged || !newProps.active);
@@ -216,6 +220,7 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
 
   _transition.nodePosition = (CGFloat)newProps.nodePosition;
   _transition.animation = (RNSharedElementAnimation)newProps.animation;
+  _transition.moveContent = (RNSharedElementMoveContent)newProps.moveContent;
   _transition.resize = (RNSharedElementResize)newProps.resize;
   _transition.align = (RNSharedElementAlign)newProps.align;
   [_transition setStartNodeConfigured:newProps.startNode.node.nodeHandle > 0
