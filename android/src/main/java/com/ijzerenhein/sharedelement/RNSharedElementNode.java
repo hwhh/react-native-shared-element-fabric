@@ -100,6 +100,11 @@ class RNSharedElementNode {
     return mKey;
   }
 
+  boolean isSourceAttached() {
+    View sourceView = getExactSourceView();
+    return sourceView != null && sourceView.isAttachedToWindow();
+  }
+
   int addRef() {
     return ++mRefCount;
   }

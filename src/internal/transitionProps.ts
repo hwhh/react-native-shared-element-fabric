@@ -5,6 +5,7 @@ import type { ColorValue, ImageStyle, StyleProp } from "react-native";
 import type {
   SharedElementAlign,
   SharedElementAnimation,
+  SharedElementMoveContent,
   SharedElementNode,
   SharedElementResize,
 } from "../types";
@@ -24,6 +25,13 @@ export const nativeAnimationType: Readonly<
   fade: 1,
   "fade-in": 2,
   "fade-out": 3,
+};
+
+export const nativeMoveContentType: Readonly<
+  Record<SharedElementMoveContent, number>
+> = {
+  start: 0,
+  end: 1,
 };
 
 export const nativeResizeType: Readonly<Record<SharedElementResize, number>> = {
@@ -51,11 +59,7 @@ type StyleSourceProps = Readonly<{
   resizeMode?: ImageStyle["resizeMode"];
 }>;
 
-const COLOR_KEYS = [
-  "backgroundColor",
-  "borderColor",
-  "shadowColor",
-] as const;
+const COLOR_KEYS = ["backgroundColor", "borderColor", "shadowColor"] as const;
 
 const NUMERIC_KEYS = [
   "borderWidth",

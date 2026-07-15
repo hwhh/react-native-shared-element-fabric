@@ -42,21 +42,33 @@ public class RNSharedElementTransition extends ViewGroup {
 
   private final RNSharedElementNodeManager mNodeManager;
   private RNSharedElementAnimation mAnimation = RNSharedElementAnimation.MOVE;
+  private RNSharedElementMoveContent mMoveContent = RNSharedElementMoveContent.START;
   private RNSharedElementResize mResize = RNSharedElementResize.AUTO;
   private RNSharedElementAlign mAlign = RNSharedElementAlign.AUTO;
   private float mNodePosition = 0.0f;
   private int mTransitionId = 0;
   private boolean mActive = false;
+  private boolean mRetainCapture = false;
+  private boolean mRefreshRetainedEnd = false;
+  private boolean mConcealStart = true;
   private boolean mSessionCommitted = false;
   private int mPendingTransitionId = 0;
   private boolean mHasPendingTransitionId = false;
   private boolean mPendingActive = false;
   private boolean mHasPendingActive = false;
+  private boolean mPendingRetainCapture = false;
+  private boolean mHasPendingRetainCapture = false;
+  private boolean mPendingRefreshRetainedEnd = false;
+  private boolean mHasPendingRefreshRetainedEnd = false;
+  private boolean mPendingConcealStart = true;
+  private boolean mHasPendingConcealStart = false;
   private boolean mStartReadyEmitted = false;
   private boolean mEndReadyEmitted = false;
   private boolean mReadyEmitted = false;
   private boolean mRestoredEmitted = true;
   private boolean mCaptureFailureLatched = false;
+  private boolean mCaptureRetained = false;
+  private boolean mRefreshingRetainedCapture = false;
   private int mFailedTransitionId = 0;
   private boolean mReactLayoutSet = false;
   private boolean mInitialLayoutPassCompleted = false;
@@ -168,37 +180,73 @@ public class RNSharedElementTransition extends ViewGroup {
     mHasPendingActive = true;
   }
 
+  void setPendingRetainCapture(final boolean retainCapture) {
+    mPendingRetainCapture = retainCapture;
+    mHasPendingRetainCapture = true;
+  }
+
+  void setPendingRefreshRetainedEnd(final boolean refreshRetainedEnd) {
+    mPendingRefreshRetainedEnd = refreshRetainedEnd;
+    mHasPendingRefreshRetainedEnd = true;
+  }
+
+  void setPendingConcealStart(final boolean concealStart) {
+    mPendingConcealStart = concealStart;
+    mHasPendingConcealStart = true;
+  }
+
   /**
    * Fabric does not guarantee the order in which generated prop setters run.
-   * Commit session identity, activity, and both endpoint slots together after
-   * the complete prop transaction so no intermediate session can hide content
-   * or emit lifecycle events.
+   * Commit session identity, activity, retention, and both endpoint slots
+   * together after the complete prop transaction so no intermediate session
+   * can hide content or emit lifecycle events.
    */
   void commitPendingProps() {
     int nextTransitionId = mHasPendingTransitionId
             ? mPendingTransitionId
             : mTransitionId;
     boolean requestedActive = mHasPendingActive ? mPendingActive : mActive;
+    boolean nextRetainCapture = mHasPendingRetainCapture
+            ? mPendingRetainCapture
+            : mRetainCapture;
+    boolean nextRefreshRetainedEnd = mHasPendingRefreshRetainedEnd
+            ? mPendingRefreshRetainedEnd
+            : mRefreshRetainedEnd;
+    boolean nextConcealStart = mHasPendingConcealStart
+            ? mPendingConcealStart
+            : mConcealStart;
     if (mCaptureFailureLatched && nextTransitionId != mFailedTransitionId) {
       mCaptureFailureLatched = false;
     }
     boolean nextActive = requestedActive
             && !(mCaptureFailureLatched && nextTransitionId == mFailedTransitionId);
+    boolean firstCommit = !mSessionCommitted;
+    boolean wasActive = mActive;
+    boolean wasCaptureRetained = mCaptureRetained;
+    boolean wasRefreshingRetainedCapture = mRefreshingRetainedCapture;
     boolean transitionChanged = mSessionCommitted
             && nextTransitionId != mTransitionId;
     boolean activityChanged = mSessionCommitted && nextActive != mActive;
-    boolean sessionChanged = !mSessionCommitted || transitionChanged || activityChanged;
+    boolean visibilityPolicyChanged = mSessionCommitted
+            && nextConcealStart != mConcealStart;
 
-    if (mSessionCommitted && mActive && (transitionChanged || !nextActive)) {
+    if (mSessionCommitted && wasActive && (transitionChanged || !nextActive)) {
       // Restore and acknowledge the old session before adopting the new ID.
       restoreEndpoints(true);
     }
+    if (transitionChanged) discardCapturedSession();
 
     mTransitionId = nextTransitionId;
     mActive = nextActive;
+    mRetainCapture = nextRetainCapture;
+    mRefreshRetainedEnd = nextRefreshRetainedEnd;
+    mConcealStart = nextConcealStart;
     mSessionCommitted = true;
     mHasPendingTransitionId = false;
     mHasPendingActive = false;
+    mHasPendingRetainCapture = false;
+    mHasPendingRefreshRetainedEnd = false;
+    mHasPendingConcealStart = false;
 
     boolean nodesChanged = false;
     for (int index = 0; index < mPendingNodes.length; index++) {
@@ -206,7 +254,6 @@ public class RNSharedElementTransition extends ViewGroup {
         nodesChanged |= mItems.get(index).getNode() != mPendingNodes[index];
       }
     }
-    if (sessionChanged || nodesChanged) mSurfaceView.reset();
     for (int index = 0; index < mPendingNodes.length; index++) {
       if (!mHasPendingNode[index]) continue;
       RNSharedElementTransitionItem item = mItems.get(index);
@@ -216,12 +263,21 @@ public class RNSharedElementTransition extends ViewGroup {
       mHasPendingNode[index] = false;
     }
 
-    if (sessionChanged || nodesChanged) {
+    boolean retainedIdentityChanged = nodesChanged
+            && (wasCaptureRetained || wasRefreshingRetainedCapture);
+    if (retainedIdentityChanged) discardCapturedSession();
+
+    boolean resumeRetainedCapture = !firstCommit
+            && !wasActive
+            && mActive
+            && !transitionChanged
+            && !nodesChanged
+            && mRetainCapture
+            && wasCaptureRetained;
+
+    if (firstCommit || transitionChanged || activityChanged || nodesChanged) {
       mInitialVisibleAncestorIndex = -1;
       resetReadiness();
-      if (sessionChanged) {
-        for (RNSharedElementTransitionItem item : mItems) item.restartSession();
-      }
     }
 
     if (!mActive) {
@@ -229,12 +285,39 @@ public class RNSharedElementTransition extends ViewGroup {
       for (RNSharedElementTransitionItem item : mItems) item.setHidden(false);
       cancelCaptureTracking();
       hideRenderer();
+      boolean canRetain = activityChanged
+              && wasActive
+              && !transitionChanged
+              && !nodesChanged
+              && mRetainCapture
+              && !mCaptureFailureLatched
+              && isSessionReady();
+      if (canRetain) {
+        mCaptureRetained = true;
+        mRefreshingRetainedCapture = false;
+      } else if (!mRetainCapture
+              || transitionChanged
+              || nodesChanged
+              || (activityChanged && wasActive)
+              || !mCaptureRetained) {
+        discardCapturedSession();
+      }
       mRestoredEmitted = true;
       return;
     }
 
+    if (resumeRetainedCapture) {
+      prepareRetainedReactivation();
+    } else if (firstCommit || transitionChanged || activityChanged) {
+      discardCapturedSession();
+    }
+
+    boolean sessionChanged = firstCommit || transitionChanged || activityChanged;
     if (sessionChanged) mRestoredEmitted = false;
-    if (!sessionChanged && !nodesChanged) return;
+    if (!sessionChanged && !nodesChanged) {
+      if (visibilityPolicyChanged) updateNodeVisibility();
+      return;
+    }
     showRenderer();
     requestStylesAndContent(false);
     updateCaptureDeadlines();
@@ -246,6 +329,14 @@ public class RNSharedElementTransition extends ViewGroup {
   void setAnimation(final RNSharedElementAnimation animation) {
     if (mAnimation != animation) {
       mAnimation = animation;
+      updateLayout();
+      updateNodeVisibility();
+    }
+  }
+
+  void setMoveContent(final RNSharedElementMoveContent moveContent) {
+    if (mMoveContent != moveContent) {
+      mMoveContent = moveContent;
       updateLayout();
       updateNodeVisibility();
     }
@@ -387,8 +478,10 @@ public class RNSharedElementTransition extends ViewGroup {
     // Get content
     RNSharedElementContent startContent = startItem.getContent();
     RNSharedElementContent endContent = endItem.getContent();
-    // MOVE has semantic identity: it always renders START content. Capture
-    // quality must never silently substitute the destination's pixels.
+    // MOVE defaults to semantic START identity. Reverse coordinators can
+    // explicitly select refreshed END pixels without changing START -> END
+    // geometry. A one-sided transition still falls back to its sole content.
+    boolean moveUsesEndContent = moveUsesEndContent(startContent, endContent);
 
     // Determine starting scene that is currently visible to the user
     if (mInitialVisibleAncestorIndex < 0) {
@@ -510,10 +603,11 @@ public class RNSharedElementTransition extends ViewGroup {
     // and can erase unrelated siblings for a frame. Keep the host fixed and move
     // only the native-owned renderer surface within its local coordinates.
 
-    boolean renderStart = mAnimation != RNSharedElementAnimation.FADE_IN;
+    boolean renderStart = mAnimation != RNSharedElementAnimation.FADE_IN
+            && !(mAnimation == RNSharedElementAnimation.MOVE && moveUsesEndContent);
     boolean renderEnd = mAnimation == RNSharedElementAnimation.FADE
             || mAnimation == RNSharedElementAnimation.FADE_IN
-            || (mAnimation == RNSharedElementAnimation.MOVE && startStyle == null);
+            || (mAnimation == RNSharedElementAnimation.MOVE && moveUsesEndContent);
     float startAlpha = RNSharedElementPlaneMath.startContentOpacity(
             mAnimation,
             mResize,
@@ -521,14 +615,15 @@ public class RNSharedElementTransition extends ViewGroup {
             startContent != null && startContent.opaque,
             endContent != null && endContent.opaque,
             sameRect(mStartContentLayout, mEndContentLayout));
-    float endAlpha = mAnimation == RNSharedElementAnimation.MOVE && startStyle == null
+    float endAlpha = mAnimation == RNSharedElementAnimation.MOVE && moveUsesEndContent
             ? 1.0f
             : RNSharedElementPlaneMath.endContentOpacity(mAnimation, mNodePosition);
     float chromeAlpha = RNSharedElementPlaneMath.chromeOpacity(
             mAnimation,
             mNodePosition,
             startContent != null && startContent.metadata.includesChrome,
-            endContent != null && endContent.metadata.includesChrome);
+            endContent != null && endContent.metadata.includesChrome,
+            moveUsesEndContent);
     float shadowAlpha = RNSharedElementPlaneMath.shadowOpacity(mAnimation, mNodePosition);
 
     // A single surface owns shadow/background/border; endpoint children draw pixels only.
@@ -572,6 +667,14 @@ public class RNSharedElementTransition extends ViewGroup {
               mEndClippedLayout,
               mMeasuredContentLayout);
     }
+  }
+
+  private boolean moveUsesEndContent(
+          RNSharedElementContent startContent,
+          RNSharedElementContent endContent) {
+    return mAnimation == RNSharedElementAnimation.MOVE
+            && endContent != null
+            && (mMoveContent == RNSharedElementMoveContent.END || startContent == null);
   }
 
   private static void configureContentSpec(
@@ -641,11 +744,22 @@ public class RNSharedElementTransition extends ViewGroup {
     boolean endReady = isItemReady(endItem);
     // START owns continuity. Once its immutable clone is ready it stays visible and leased while
     // a late END capture resolves; END alone can own the renderer only for a missing START route.
-    boolean rendererReady = startReady || (startItem.getNode() == null && endReady);
+    boolean rendererReady = mRefreshingRetainedCapture
+            ? isSessionReady()
+            : startReady || (startItem.getNode() == null && endReady);
+    // If reverse motion explicitly selects END pixels, START is not a visual
+    // fallback. Wait for the configured END capture rather than showing START
+    // for one frame and snapping when END becomes immutable.
+    boolean selectedContentReady = mAnimation != RNSharedElementAnimation.MOVE
+            || mMoveContent != RNSharedElementMoveContent.END
+            || endItem.getNode() == null
+            || endReady;
+    rendererReady = rendererReady && selectedContentReady;
     mSurfaceView.setRendererVisible(mActive && rendererReady);
 
     for (RNSharedElementTransitionItem item : mItems) {
       boolean hidden = mActive && rendererReady && isItemReady(item);
+      if (item == startItem && !mConcealStart) hidden = false;
       if (hidden && (mAnimation == RNSharedElementAnimation.FADE_IN) && item.getName().equals("start"))
         hidden = false;
       if (hidden && (mAnimation == RNSharedElementAnimation.FADE_OUT) && item.getName().equals("end"))
@@ -656,6 +770,34 @@ public class RNSharedElementTransition extends ViewGroup {
 
   private static boolean isItemReady(RNSharedElementTransitionItem item) {
     return item.getNode() != null && item.getStyle() != null && item.getContent() != null;
+  }
+
+  private boolean isSessionReady() {
+    RNSharedElementTransitionItem startItem = mItems.get(Item.START.getValue());
+    RNSharedElementTransitionItem endItem = mItems.get(Item.END.getValue());
+    boolean startPresent = startItem.getNode() != null;
+    boolean endPresent = endItem.getNode() != null;
+    return (startPresent || endPresent)
+            && (!startPresent || isItemReady(startItem))
+            && (!endPresent || isItemReady(endItem));
+  }
+
+  private void discardCapturedSession() {
+    mCaptureRetained = false;
+    mRefreshingRetainedCapture = false;
+    for (RNSharedElementTransitionItem item : mItems) item.restartSession();
+    mSurfaceView.reset();
+  }
+
+  private void prepareRetainedReactivation() {
+    mCaptureRetained = false;
+    mRefreshingRetainedCapture = true;
+    // START is the pinned visual origin even when native-stack keeps its host
+    // attached. END refresh is explicit; a detached END keeps its descriptor.
+    if (mRefreshRetainedEnd) {
+      mItems.get(Item.END.getValue()).refreshForRetainedReactivation();
+    }
+    mSurfaceView.reset();
   }
 
   private void updateCaptureDeadlines() {
@@ -697,6 +839,7 @@ public class RNSharedElementTransition extends ViewGroup {
     queueLifecycle("capture-failed", reason);
     mActive = false;
     restoreEndpoints(true);
+    discardCapturedSession();
   }
 
   private void cancelCaptureTracking() {
@@ -730,10 +873,7 @@ public class RNSharedElementTransition extends ViewGroup {
       mEndReadyEmitted = true;
       queueLifecycle("end-ready", "");
     }
-    boolean lifecycleReady =
-        (startPresent || endPresent)
-            && (!startPresent || startReady)
-            && (!endPresent || endReady);
+    boolean lifecycleReady = isSessionReady();
     if (lifecycleReady && !mReadyEmitted) {
       mReadyEmitted = true;
       queueLifecycle("ready", "");

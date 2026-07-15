@@ -16,7 +16,11 @@
 @property (nonatomic, assign) CGFloat nodePosition;
 @property (nonatomic, assign) NSInteger transitionId;
 @property (nonatomic, assign, getter=isActive) BOOL active;
+@property (nonatomic, assign) BOOL retainCapture;
+@property (nonatomic, assign) BOOL refreshRetainedEnd;
+@property (nonatomic, assign) BOOL concealStart;
 @property (nonatomic, assign) RNSharedElementAnimation animation;
+@property (nonatomic, assign) RNSharedElementMoveContent moveContent;
 @property (nonatomic, assign) RNSharedElementResize resize;
 @property (nonatomic, assign) RNSharedElementAlign align;
 @property (nonatomic, strong) RNSharedElementNode* startNode;

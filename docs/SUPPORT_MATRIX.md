@@ -11,7 +11,7 @@ when it has native tests or deterministic harness coverage on both iOS and Andro
 | iOS | Yes | Fabric, iOS 16.4+, C++20 |
 | Android | Yes | Fabric, API 24+ |
 | RN Animated | Yes | Root primitive API; native-driver compatibility |
-| Reanimated | Yes | Optional `/reanimated` entry point; Reanimated 4.5 / Worklets 0.10 |
+| Reanimated | Yes | Optional `/reanimated` entry point; Reanimated 4.5 / Worklets 0.10.1+ |
 | Paper | No | React Native 0.86 removed the usable Paper target |
 | Windows | No | The stale upstream C# implementation is not packaged |
 | Web | Unqualified | Historical source is retained, but it is not a release-gated platform |

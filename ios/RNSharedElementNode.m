@@ -349,6 +349,11 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
                          generation:_nodeKey.mountGeneration] == sourceView;
 }
 
+- (BOOL)isSourceAttached
+{
+  return [self isExactSourceAttached];
+}
+
 - (void)acquireVisibilityLease
 {
   if (![self isExactSourceAttached]) return;

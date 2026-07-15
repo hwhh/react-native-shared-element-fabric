@@ -20,6 +20,9 @@ export type SharedElementNode = {
 
 export type SharedElementAnimation = "move" | "fade" | "fade-in" | "fade-out";
 
+/** Immutable endpoint pixels rendered by `animation="move"`. */
+export type SharedElementMoveContent = "start" | "end";
+
 export type SharedElementResize = "auto" | "stretch" | "clip" | "none";
 
 export type SharedElementAlign =
@@ -35,23 +38,13 @@ export type SharedElementAlign =
   | "center-bottom";
 
 export type SharedElementNodeType =
-  | "startNode"
-  | "endNode"
-  | "startAncestor"
-  | "endAncestor";
+  "startNode" | "endNode" | "startAncestor" | "endAncestor";
 
 export type SharedElementContentType =
-  | "none"
-  | "snapshotView"
-  | "snapshotImage"
-  | "image";
+  "none" | "snapshotView" | "snapshotImage" | "image";
 
 export type SharedElementTransitionPhase =
-  | "start-ready"
-  | "end-ready"
-  | "ready"
-  | "restored"
-  | "capture-failed";
+  "start-ready" | "end-ready" | "ready" | "restored" | "capture-failed";
 
 export type SharedElementIdentity = Readonly<{
   nodeHandle: number;

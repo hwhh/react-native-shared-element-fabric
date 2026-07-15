@@ -74,6 +74,13 @@
   _visibleLayoutCache = CGRectNull;
 }
 
+- (BOOL)refreshForRetainedReactivation
+{
+  if (_node == nil || ![_node isSourceAttached]) return NO;
+  [self restartSession];
+  return YES;
+}
+
 - (CGRect) contentLayoutForContent:(RNSharedElementContent*)content
 {
   if (!content || !_style) return CGRectZero;

@@ -109,11 +109,34 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
   }
 
   @Override
+  public void setRetainCapture(final RNSharedElementTransition view, final boolean retainCapture) {
+    view.setPendingRetainCapture(retainCapture);
+  }
+
+  @Override
+  public void setRefreshRetainedEnd(final RNSharedElementTransition view, final boolean refreshRetainedEnd) {
+    view.setPendingRefreshRetainedEnd(refreshRetainedEnd);
+  }
+
+  @Override
+  public void setConcealStart(final RNSharedElementTransition view, final boolean concealStart) {
+    view.setPendingConcealStart(concealStart);
+  }
+
+  @Override
   public void setAnimation(final RNSharedElementTransition view, final int animation) {
     view.setAnimation(RNSharedElementNativeValues.enumValue(
         RNSharedElementAnimation.values(),
         animation,
         RNSharedElementAnimation.MOVE));
+  }
+
+  @Override
+  public void setMoveContent(final RNSharedElementTransition view, final int moveContent) {
+    view.setMoveContent(RNSharedElementNativeValues.enumValue(
+        RNSharedElementMoveContent.values(),
+        moveContent,
+        RNSharedElementMoveContent.START));
   }
 
   @Override

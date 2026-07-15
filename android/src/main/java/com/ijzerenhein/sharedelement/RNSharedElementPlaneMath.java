@@ -8,11 +8,14 @@ final class RNSharedElementPlaneMath {
       RNSharedElementAnimation animation,
       float progress,
       boolean startIncludesChrome,
-      boolean endIncludesChrome) {
+      boolean endIncludesChrome,
+      boolean moveUsesEndContent) {
     float position = unit(progress);
     switch (animation) {
       case MOVE:
-        return startIncludesChrome ? 0.0f : 1.0f;
+        return (moveUsesEndContent ? endIncludesChrome : startIncludesChrome)
+            ? 0.0f
+            : 1.0f;
       case FADE_IN:
         return endIncludesChrome ? 0.0f : position;
       case FADE_OUT:

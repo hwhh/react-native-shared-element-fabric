@@ -4,49 +4,56 @@ import test from "node:test";
 
 const transition = readFileSync(
   new URL("../../ios/RNSharedElementTransition.m", import.meta.url),
-  "utf8"
+  "utf8",
 );
 const item = readFileSync(
   new URL("../../ios/RNSharedElementTransitionItem.m", import.meta.url),
-  "utf8"
+  "utf8",
 );
 const node = readFileSync(
   new URL("../../ios/RNSharedElementNode.m", import.meta.url),
-  "utf8"
+  "utf8",
 );
 const content = readFileSync(
   new URL("../../ios/RNSharedElementContent.m", import.meta.url),
-  "utf8"
+  "utf8",
 );
 const geometry = readFileSync(
   new URL("../../ios/RNSharedElementTransitionGeometry.h", import.meta.url),
-  "utf8"
+  "utf8",
 );
 
 test("node position is sanitized once at the engine boundary", () => {
   assert.match(
     transition,
-    /RNSharedElementSanitizeNodePosition\(\(double\)nodePosition\)/
+    /RNSharedElementSanitizeNodePosition\(\(double\)nodePosition\)/,
   );
   assert.doesNotMatch(transition, /MIN\(MAX\(_nodePosition/);
 });
 
-test("MOVE prefers semantic START content and renders END only when START is absent", () => {
+test("MOVE defaults to START pixels and can explicitly render END for reverse motion", () => {
+  assert.match(transition, /RNSharedElementMoveUsesEndContent\(/);
   assert.match(
     transition,
-    /_animation == RNSharedElementAnimationMove && startContent == nil/
+    /moveContent == RNSharedElementMoveContentEnd \|\| startContent == nil/,
   );
-  assert.match(transition, /\? endContent\n\s*: startContent/);
+  assert.match(transition, /moveUsesEndContent \? endContent : startContent/);
   assert.match(
     transition,
-    /if \(_animation != RNSharedElementAnimationMove &&/
+    /if \(_animation != RNSharedElementAnimationMove &&/,
   );
   assert.match(
     transition,
-    /contentView1\.frame = moveUsesEndContent[\s\S]*geometryFrame\.endContent[\s\S]*geometryFrame\.startContent/
+    /contentView1\.frame = moveUsesEndContent[\s\S]*geometryFrame\.endContent[\s\S]*geometryFrame\.startContent/,
   );
-  assert.doesNotMatch(transition, /newArea|currentArea|higher-resolution content flies/);
-  assert.doesNotMatch(node, /higher-resolution of start\/end|hero render flies/);
+  assert.doesNotMatch(
+    transition,
+    /newArea|currentArea|higher-resolution content flies/,
+  );
+  assert.doesNotMatch(
+    node,
+    /higher-resolution of start\/end|hero render flies/,
+  );
 });
 
 test("one pure geometry policy drives every animation's resize and alignment", () => {
@@ -62,7 +69,10 @@ test("one pure geometry policy drives every animation's resize and alignment", (
 });
 
 test("endpoint changes clear renderer and item lifecycle state", () => {
-  assert.match(transition, /for \(UIView\* contentView in \[_innerClipView\.subviews copy\]\)/);
+  assert.match(
+    transition,
+    /for \(UIView\* contentView in \[_innerClipView\.subviews copy\]\)/,
+  );
   assert.match(transition, /updateViewWithImage:_primaryImageView image:nil/);
   assert.match(transition, /_initialVisibleAncestorIndex = -1/);
   assert.match(item, /_hasCalledOnMeasure = NO/);
@@ -72,7 +82,7 @@ test("endpoint changes clear renderer and item lifecycle state", () => {
 test("restoration reveals endpoints before removing the clone and acknowledging completion", () => {
   const restoration = transition.slice(
     transition.indexOf("- (void)restoreEndpoints"),
-    transition.indexOf("- (void) hostDidFinalizeProps")
+    transition.indexOf("- (void) hostDidFinalizeProps"),
   );
   const revealEndpoints = restoration.indexOf("item.hidden = NO");
   const hideClone = restoration.indexOf("_outerStyleView.hidden = YES");
@@ -86,11 +96,11 @@ test("restoration reveals endpoints before removing the clone and acknowledging 
 test("endpoint measurements wait for content readiness", () => {
   assert.match(
     transition,
-    /startItem\.style != nil\) && \(startItem\.content != nil\)/
+    /startItem\.style != nil\) && \(startItem\.content != nil\)/,
   );
   assert.match(
     transition,
-    /endItem\.style != nil\) && \(endItem\.content != nil\)/
+    /endItem\.style != nil\) && \(endItem\.content != nil\)/,
   );
 });
 
@@ -109,12 +119,20 @@ test("endpoint readiness includes its configured ancestor everywhere it is consu
   );
   const assertEndpointChecks = (source) => {
     const hasExplicitChecks =
-      /isEndpointReadyAtIndex:ITEM_START\s+ancestorIndex:ITEM_START_ANCESTOR/.test(source) &&
-      /isEndpointReadyAtIndex:ITEM_END\s+ancestorIndex:ITEM_END_ANCESTOR/.test(source);
+      /isEndpointReadyAtIndex:ITEM_START\s+ancestorIndex:ITEM_START_ANCESTOR/.test(
+        source,
+      ) &&
+      /isEndpointReadyAtIndex:ITEM_END\s+ancestorIndex:ITEM_END_ANCESTOR/.test(
+        source,
+      );
     const hasIndexedChecks =
       /endpointIndexes\[\] = \{ ITEM_START, ITEM_END \}/.test(source) &&
-      /ancestorIndexes\[\] = \{ ITEM_START_ANCESTOR, ITEM_END_ANCESTOR \}/.test(source) &&
-      /isEndpointReadyAtIndex:itemIndex\s+ancestorIndex:ancestorIndexes\[endpoint\]/.test(source);
+      /ancestorIndexes\[\] = \{ ITEM_START_ANCESTOR, ITEM_END_ANCESTOR \}/.test(
+        source,
+      ) &&
+      /isEndpointReadyAtIndex:itemIndex\s+ancestorIndex:ancestorIndexes\[endpoint\]/.test(
+        source,
+      );
     assert.ok(hasExplicitChecks || hasIndexedChecks);
   };
 
@@ -160,10 +178,7 @@ test("configured but unresolved endpoints remain pending instead of becoming abs
   assert.match(visibility, /!_startNodeConfigured && endReady/);
   assert.match(lifecycle, /BOOL startPresent = _startNodeConfigured/);
   assert.match(lifecycle, /BOOL endPresent = _endNodeConfigured/);
-  assert.match(
-    transition,
-    /return configured &&\s*endpoint\.node != nil/,
-  );
+  assert.match(transition, /return configured &&\s*endpoint\.node != nil/);
   assert.match(
     deadlines,
     /const BOOL configured\[\] = \{ _startNodeConfigured, _endNodeConfigured \}/,
@@ -176,11 +191,20 @@ test("capture requests are owned and cancelled by an exact endpoint slot", () =>
   assert.match(node, /removeObjectIdenticalTo:request/);
   assert.match(node, /!request\.isCancelled/);
   assert.match(transition, /RNSharedElementNodeRequest\* _styleRequests\[4\]/);
-  assert.match(transition, /RNSharedElementNodeRequest\* _contentRequests\[4\]/);
+  assert.match(
+    transition,
+    /RNSharedElementNodeRequest\* _contentRequests\[4\]/,
+  );
   assert.match(transition, /requestStyle:self token:item/);
   assert.match(transition, /requestContent:self token:item/);
-  assert.match(transition, /RNSharedElementTransitionItem\* item = request\.token/);
-  assert.match(transition, /pendingRequest != nil && pendingRequest != request/);
+  assert.match(
+    transition,
+    /RNSharedElementTransitionItem\* item = request\.token/,
+  );
+  assert.match(
+    transition,
+    /pendingRequest != nil && pendingRequest != request/,
+  );
   assert.doesNotMatch(node, /removeObject:delegate/);
   assert.doesNotMatch(transition, /cancelRequests:self/);
 });
@@ -203,18 +227,12 @@ test("each endpoint replacement receives its own absolute capture deadline", () 
 });
 
 test("fade-in and fade-out apply progress to the shadow plane", () => {
-  assert.match(
-    transition,
-    /RNSharedElementAnimationFadeIn\) return position/,
-  );
+  assert.match(transition, /RNSharedElementAnimationFadeIn\) return position/);
   assert.match(
     transition,
     /RNSharedElementAnimationFadeOut\) return 1\.0f - position/,
   );
-  assert.match(
-    transition,
-    /style\.shadowOpacity \* style\.opacity \* opacity/,
-  );
+  assert.match(transition, /style\.shadowOpacity \* style\.opacity \* opacity/);
   assert.match(
     transition,
     /opacity:RNSharedElementShadowPlaneOpacity\(\s*_animation,\s*_nodePosition/,
@@ -226,19 +244,16 @@ test("fade composition separates chrome and honors raster alpha", () => {
   assert.match(transition, /UIView\* _borderStyleView/);
   assert.ok(
     transition.indexOf("addSubview:_chromeStyleView") <
-      transition.indexOf("addSubview:_innerClipView")
+      transition.indexOf("addSubview:_innerClipView"),
   );
   assert.ok(
     transition.indexOf("addSubview:_innerClipView") <
-      transition.indexOf("addSubview:_borderStyleView")
+      transition.indexOf("addSubview:_borderStyleView"),
   );
   assert.match(transition, /applyShadowStyle:interpolatedStyle/);
   assert.match(transition, /startIncludesChrome/);
   assert.match(transition, /endIncludesChrome/);
-  assert.match(
-    transition,
-    /RNSharedElementGeometryCanKeepBottomOpaque\(/
-  );
+  assert.match(transition, /RNSharedElementGeometryCanKeepBottomOpaque\(/);
   assert.match(geometry, /RNSharedElementGeometryRectsHaveSameCoverage/);
   assert.match(content, /CGImageGetAlphaInfo/);
   assert.match(content, /kCGImageAlphaNoneSkipFirst/);
@@ -246,16 +261,19 @@ test("fade composition separates chrome and honors raster alpha", () => {
   assert.match(node, /opaque:!capturesChildLayers/);
   assert.doesNotMatch(
     transition,
-    /startItem\.content && startItem\.content\.type == RNSharedElementContentTypeRawImage/
+    /startItem\.content && startItem\.content\.type == RNSharedElementContentTypeRawImage/,
   );
 });
 
 test("zero-bounds content remains on the bounded retry loop", () => {
   assert.match(
     node,
-    /if \(!bounds\.size\.width \|\| !bounds\.size\.height\) \{[\s\S]*return \[self updateRetryLoop\]/
+    /if \(!bounds\.size\.width \|\| !bounds\.size\.height\) \{[\s\S]*return \[self updateRetryLoop\]/,
   );
-  assert.match(node, /_displayLink = \[CADisplayLink displayLinkWithTarget:self/);
+  assert.match(
+    node,
+    /_displayLink = \[CADisplayLink displayLinkWithTarget:self/,
+  );
   assert.match(node, /forMode:NSRunLoopCommonModes/);
   assert.doesNotMatch(node, /forMode:NSDefaultRunLoopMode/);
 });

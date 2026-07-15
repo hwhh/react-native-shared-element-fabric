@@ -6,6 +6,24 @@ All notable changes to this fork are documented here. This project adheres to
 `0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
+## [0.9.0-rc0-fabric.6] - 2026-07-14
+
+### Added
+
+- Fully-ready native endpoint captures can be retained while inactive and
+  reactivated with the same session identity for an interactive reverse.
+- `refreshRetainedEnd` recaptures an attached destination without disturbing
+  the pinned source; `concealStart` independently controls the source visibility
+  lease for persistent gesture-owning hosts.
+- `moveContent` explicitly selects START or END as MOVE's immutable pixel owner
+  while geometry and style continue to interpolate START to END.
+
+### Fixed
+
+- Retained reverse MOVE can now render freshly captured detail pixels while
+  travelling from destination geometry back into the source card, rather than
+  stretching the opening source capture across the reverse flight.
+
 ## [0.9.0-rc0-fabric.5] - 2026-07-14
 
 ### Fixed

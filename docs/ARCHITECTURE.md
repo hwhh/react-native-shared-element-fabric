@@ -6,15 +6,15 @@ for keeping that value coherent for the whole transition.
 
 ## Responsibility boundary
 
-| Responsibility | Owner | Reason |
-| --- | --- | --- |
-| Mounted endpoint identity | Native Fabric host | Only the mount pipeline can distinguish a current view from a recycled React tag. |
-| Layout, visible bounds, ancestor clipping | Native | JS measurements are asynchronous and can describe different commits. |
-| Immutable content and style capture | Native | Capture must be atomic with endpoint visibility and must never traverse React views per frame. |
-| Render planes and endpoint visibility | Native | Pixels, chrome, masks, and source restoration must change as one native transaction. |
-| Session lifecycle | Coordinator through native lifecycle events | Navigation must wait for capture and restoration rather than infer them from elapsed time. |
-| Animation progress | Driver adapter | RN Animated preserves the primitive API; Reanimated supplies the native-stack coordinator's one UI-thread clock. |
-| Navigation action and route state | Host application | The primitive remains navigator-neutral and does not depend on private navigator state. |
+| Responsibility                            | Owner                                       | Reason                                                                                                           |
+| ----------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Mounted endpoint identity                 | Native Fabric host                          | Only the mount pipeline can distinguish a current view from a recycled React tag.                                |
+| Layout, visible bounds, ancestor clipping | Native                                      | JS measurements are asynchronous and can describe different commits.                                             |
+| Immutable content and style capture       | Native                                      | Capture must be atomic with endpoint visibility and must never traverse React views per frame.                   |
+| Render planes and endpoint visibility     | Native                                      | Pixels, chrome, masks, and source restoration must change as one native transaction.                             |
+| Session lifecycle                         | Coordinator through native lifecycle events | Navigation must wait for capture and restoration rather than infer them from elapsed time.                       |
+| Animation progress                        | Driver adapter                              | RN Animated preserves the primitive API; Reanimated supplies the native-stack coordinator's one UI-thread clock. |
+| Navigation action and route state         | Host application                            | The primitive remains navigator-neutral and does not depend on private navigator state.                          |
 
 Reanimated is intentionally not used for measurement, screenshots, clipping, or
 content rendering. Moving those jobs into worklets would duplicate native state
@@ -85,10 +85,23 @@ prove they are opaque and both evaluated pixel planes cover the same region. A
 bitmap that already contains inseparable custom chrome suppresses the corresponding
 native chrome weight so it is never drawn twice.
 
+MOVE keeps geometry and pixel ownership orthogonal. Geometry and interpolated style
+always evaluate START -> END from the shared progress value. `moveContent` chooses which
+immutable endpoint descriptor owns the single pixel plane: START by default for upstream
+compatibility, or END for a reverse flight whose detail pixels were refreshed. The native
+renderer also derives chrome ownership from that same selection. It never infers direction
+from progress deltas, so interrupted and interactive motion cannot change pixels mid-flight.
+
 The source clone becomes visible as soon as source capture completes and remains
 visible while a late destination is being captured. Native endpoints are hidden
 with leases, not a remembered global boolean, so concurrent ownership restores
 the host's latest requested visibility exactly once.
+
+`concealStart` is a per-transition lease policy only. Its default is true. Setting it
+false leaves the real START endpoint visible while the captured START plane still renders;
+it never changes capture, geometry, readiness, or retained descriptor ownership. This is
+reserved for persistent gesture-owning hosts whose recognizer would be cancelled by native
+concealment.
 
 ## Session protocol
 
@@ -101,6 +114,18 @@ A coordinated session is atomic across all of its elements:
 5. drive every transition with the same progress value;
 6. set every transition inactive together while keeping its native view mounted;
 7. wait for every `restored` event before unmounting or accepting another request.
+
+`retainCapture` is an opt-in extension to step 6 for an interactive reverse. Native keeps
+only a fully-ready capture dormant after restoring the real endpoints. Reactivation must
+reuse the same `transitionId` and concrete endpoint identities. START always keeps its
+pinned immutable descriptor, even when native-stack leaves its host attached. END is also
+reused by default; `refreshRetainedEnd` opts an attached END into recapture, while a
+detached END remains retained. The renderer stays hidden until any requested END refresh
+is ready. For reverse MOVE, the coordinator selects `moveContent="end"` and drives the
+unchanged progress value toward zero; no endpoint swap is required. Identity replacement,
+capture failure, or disabling retention releases the
+dormant capture. Retention lifetime and concurrency limits remain coordinator policy
+rather than a process-wide native cache.
 
 Capture failure, endpoint replacement, and bounded deadlines move the session to
 restoration. Events whose session or endpoint tuple no longer matches are
