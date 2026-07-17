@@ -64,6 +64,7 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
   int _appliedSurfaceId[4];
   int _appliedMountGeneration[4];
   BOOL _appliedIsParent[4];
+  int _appliedCaptureMode[4];
   int _appliedAncestorSurfaceId[4];
   int _appliedAncestorHandle[4];
   int _appliedAncestorMountGeneration[4];
@@ -96,6 +97,7 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
   _appliedSurfaceId[slot] = -1;
   _appliedMountGeneration[slot] = -1;
   _appliedIsParent[slot] = NO;
+  _appliedCaptureMode[slot] = -1;
   _appliedAncestorSurfaceId[slot] = -1;
   _appliedAncestorHandle[slot] = -1;
   _appliedAncestorMountGeneration[slot] = -1;
@@ -212,6 +214,7 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
   _transition.retainCapture = newProps.retainCapture;
   _transition.refreshRetainedEnd = newProps.refreshRetainedEnd;
   _transition.concealStart = newProps.concealStart;
+  _transition.concealEnd = newProps.concealEnd;
   BOOL sessionChanged = _transition.transitionId != (NSInteger)newProps.transitionId;
   BOOL shouldDeactivate =
     _transition.isActive && (sessionChanged || !newProps.active);
@@ -219,8 +222,8 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
   _transition.transitionId = (NSInteger)newProps.transitionId;
 
   _transition.nodePosition = (CGFloat)newProps.nodePosition;
-  _transition.animation = (RNSharedElementAnimation)newProps.animation;
-  _transition.moveContent = (RNSharedElementMoveContent)newProps.moveContent;
+  [_transition setAnimation:(RNSharedElementAnimation)newProps.animation
+                moveContent:(RNSharedElementMoveContent)newProps.moveContent];
   _transition.resize = (RNSharedElementResize)newProps.resize;
   _transition.align = (RNSharedElementAlign)newProps.align;
   [_transition setStartNodeConfigured:newProps.startNode.node.nodeHandle > 0
@@ -231,6 +234,7 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
              surfaceId:(int)newProps.startNode.node.surfaceId
        mountGeneration:(int)newProps.startNode.node.mountGeneration
               isParent:newProps.startNode.node.isParent
+           captureMode:(int)newProps.startNode.node.captureMode
               nodeStyle:newProps.startNode.node.nodeStyle
      ancestorSurfaceId:(int)newProps.startNode.ancestor.surfaceId
         ancestorHandle:(int)newProps.startNode.ancestor.nodeHandle
@@ -240,6 +244,7 @@ ancestorMountGeneration:(int)newProps.startNode.ancestor.mountGeneration];
              surfaceId:(int)newProps.startNode.ancestor.surfaceId
        mountGeneration:(int)newProps.startNode.ancestor.mountGeneration
               isParent:newProps.startNode.ancestor.isParent
+           captureMode:(int)newProps.startNode.ancestor.captureMode
               nodeStyle:newProps.startNode.ancestor.nodeStyle
      ancestorSurfaceId:0
         ancestorHandle:0
@@ -249,6 +254,7 @@ ancestorMountGeneration:0];
              surfaceId:(int)newProps.endNode.node.surfaceId
        mountGeneration:(int)newProps.endNode.node.mountGeneration
               isParent:newProps.endNode.node.isParent
+           captureMode:(int)newProps.endNode.node.captureMode
               nodeStyle:newProps.endNode.node.nodeStyle
      ancestorSurfaceId:(int)newProps.endNode.ancestor.surfaceId
         ancestorHandle:(int)newProps.endNode.ancestor.nodeHandle
@@ -258,6 +264,7 @@ ancestorMountGeneration:(int)newProps.endNode.ancestor.mountGeneration];
              surfaceId:(int)newProps.endNode.ancestor.surfaceId
        mountGeneration:(int)newProps.endNode.ancestor.mountGeneration
               isParent:newProps.endNode.ancestor.isParent
+           captureMode:(int)newProps.endNode.ancestor.captureMode
               nodeStyle:newProps.endNode.ancestor.nodeStyle
      ancestorSurfaceId:0
         ancestorHandle:0
@@ -281,6 +288,7 @@ ancestorMountGeneration:0];
              surfaceId:(int)surfaceId
        mountGeneration:(int)mountGeneration
               isParent:(BOOL)isParent
+           captureMode:(int)captureMode
               nodeStyle:(const std::string&)nodeStyle
      ancestorSurfaceId:(int)ancestorSurfaceId
         ancestorHandle:(int)ancestorHandle
@@ -290,6 +298,7 @@ ancestorMountGeneration:(int)ancestorMountGeneration
       surfaceId == _appliedSurfaceId[slot] &&
       mountGeneration == _appliedMountGeneration[slot] &&
       isParent == _appliedIsParent[slot] &&
+      captureMode == _appliedCaptureMode[slot] &&
       nodeStyle == _appliedNodeStyle[slot] &&
       ancestorSurfaceId == _appliedAncestorSurfaceId[slot] &&
       ancestorHandle == _appliedAncestorHandle[slot] &&
@@ -316,6 +325,7 @@ ancestorMountGeneration:(int)ancestorMountGeneration
       reactTag:(int32_t)handle
       mountGeneration:(int32_t)mountGeneration
       isParent:isParent
+      captureMode:(RNSharedElementCaptureMode)captureMode
       ancestorSurfaceId:(int32_t)ancestorSurfaceId
       ancestorTag:(int32_t)ancestorHandle
       ancestorGeneration:(int32_t)ancestorMountGeneration];
@@ -329,6 +339,7 @@ ancestorMountGeneration:(int)ancestorMountGeneration
   _appliedSurfaceId[slot] = surfaceId;
   _appliedMountGeneration[slot] = mountGeneration;
   _appliedIsParent[slot] = isParent;
+  _appliedCaptureMode[slot] = captureMode;
   _appliedNodeStyle[slot] = nodeStyle;
   _appliedAncestorSurfaceId[slot] = ancestorSurfaceId;
   _appliedAncestorHandle[slot] = ancestorHandle;

@@ -6,6 +6,7 @@ final class RNSharedElementNodeKey {
   final int reactTag;
   final int mountGeneration;
   final boolean isParent;
+  final RNSharedElementCaptureMode captureMode;
   final int ancestorSurfaceId;
   final int ancestorTag;
   final int ancestorGeneration;
@@ -15,6 +16,7 @@ final class RNSharedElementNodeKey {
       int reactTag,
       int mountGeneration,
       boolean isParent,
+      int captureMode,
       int ancestorSurfaceId,
       int ancestorTag,
       int ancestorGeneration) {
@@ -22,6 +24,7 @@ final class RNSharedElementNodeKey {
     this.reactTag = reactTag;
     this.mountGeneration = mountGeneration;
     this.isParent = isParent;
+    this.captureMode = RNSharedElementCaptureMode.fromValue(captureMode);
     this.ancestorSurfaceId = ancestorSurfaceId;
     this.ancestorTag = ancestorTag;
     this.ancestorGeneration = ancestorGeneration;
@@ -36,6 +39,7 @@ final class RNSharedElementNodeKey {
         && reactTag == other.reactTag
         && mountGeneration == other.mountGeneration
         && isParent == other.isParent
+        && captureMode == other.captureMode
         && ancestorSurfaceId == other.ancestorSurfaceId
         && ancestorTag == other.ancestorTag
         && ancestorGeneration == other.ancestorGeneration;
@@ -47,6 +51,7 @@ final class RNSharedElementNodeKey {
     result = 31 * result + reactTag;
     result = 31 * result + mountGeneration;
     result = 31 * result + (isParent ? 1 : 0);
+    result = 31 * result + captureMode.ordinal();
     result = 31 * result + ancestorSurfaceId;
     result = 31 * result + ancestorTag;
     result = 31 * result + ancestorGeneration;

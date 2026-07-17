@@ -8,15 +8,27 @@
 #import <react/renderer/components/RNSharedElementSpec/RCTComponentViewHelpers.h>
 
 #import <React/RCTFabricComponentsPlugins.h>
+#import <QuartzCore/QuartzCore.h>
 
 #import "RNSharedElementRegistry.h"
 
 using namespace facebook::react;
 
+static void RNSharedElementSetOpacityWithoutActions(
+  CALayer *layer,
+  CGFloat opacity)
+{
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  layer.opacity = (float)opacity;
+  [CATransaction commit];
+}
+
 @interface RNSharedElementHostComponentView () <RCTRNSharedElementHostViewProtocol>
 - (void)rnse_acquireVisibilityLease;
 - (void)rnse_releaseVisibilityLease;
 - (void)rnse_clearVisibilityLeases;
+- (CGFloat)rnse_requestedOpacity;
 - (void)rnse_emitUnavailableIfPossible;
 @end
 
@@ -28,6 +40,7 @@ using namespace facebook::react;
   BOOL _didEmitRegistration;
   NSUInteger _visibilityLeaseCount;
   BOOL _requestedHidden;
+  CGFloat _requestedOpacity;
 }
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
@@ -41,6 +54,7 @@ using namespace facebook::react;
     static const auto defaultProps = std::make_shared<const RNSharedElementHostProps>();
     _props = defaultProps;
     _requestedHidden = self.hidden;
+    _requestedOpacity = self.layer.opacity;
   }
   return self;
 }
@@ -74,8 +88,24 @@ using namespace facebook::react;
 - (void)finalizeUpdates:(RNComponentViewUpdateMask)updateMask
 {
   [super finalizeUpdates:updateMask];
+  if (_visibilityLeaseCount > 0) {
+    [super setHidden:YES];
+    RNSharedElementSetOpacityWithoutActions(self.layer, 0.0f);
+  }
   [self rnse_registerIfPossible];
   [self rnse_emitRegistrationIfPossible];
+}
+
+- (void)updateProps:(const Props::Shared &)props
+           oldProps:(const Props::Shared &)oldProps
+{
+  [super updateProps:props oldProps:oldProps];
+  const auto &newViewProps =
+    static_cast<const RNSharedElementHostProps &>(*props);
+  _requestedOpacity = (CGFloat)newViewProps.opacity;
+  if (_visibilityLeaseCount > 0) {
+    RNSharedElementSetOpacityWithoutActions(self.layer, 0.0f);
+  }
 }
 
 - (void)prepareForRecycle
@@ -84,6 +114,7 @@ using namespace facebook::react;
   [self rnse_unregister];
   [super prepareForRecycle];
   _requestedHidden = [super isHidden];
+  _requestedOpacity = self.layer.opacity;
 }
 
 - (void)invalidate
@@ -104,14 +135,19 @@ using namespace facebook::react;
   _visibilityLeaseCount++;
   if (_visibilityLeaseCount != 1) return;
   _requestedHidden = [super isHidden];
+  _requestedOpacity = self.layer.opacity;
   [super setHidden:YES];
+  RNSharedElementSetOpacityWithoutActions(self.layer, 0.0f);
 }
 
 - (void)rnse_releaseVisibilityLease
 {
   if (_visibilityLeaseCount == 0) return;
   _visibilityLeaseCount--;
-  if (_visibilityLeaseCount == 0) [super setHidden:_requestedHidden];
+  if (_visibilityLeaseCount == 0) {
+    [super setHidden:_requestedHidden];
+    RNSharedElementSetOpacityWithoutActions(self.layer, _requestedOpacity);
+  }
 }
 
 - (void)rnse_clearVisibilityLeases
@@ -119,6 +155,12 @@ using namespace facebook::react;
   if (_visibilityLeaseCount == 0) return;
   _visibilityLeaseCount = 0;
   [super setHidden:_requestedHidden];
+  RNSharedElementSetOpacityWithoutActions(self.layer, _requestedOpacity);
+}
+
+- (CGFloat)rnse_requestedOpacity
+{
+  return _requestedOpacity;
 }
 
 - (void)rnse_registerIfPossible

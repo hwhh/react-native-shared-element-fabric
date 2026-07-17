@@ -21,9 +21,9 @@ for (const path of exportedFiles) {
 }
 
 const npmCache = mkdtempSync(join(tmpdir(), "rn-shared-element-npm-"));
-let output;
+let npmOutput;
 try {
-  output = execFileSync(
+  npmOutput = execFileSync(
     "npm",
     ["pack", "--dry-run", "--json", "--ignore-scripts"],
     {
@@ -34,13 +34,22 @@ try {
 } finally {
   rmSync(npmCache, { recursive: true, force: true });
 }
-const packed = JSON.parse(output)[0];
-const files = new Set(packed.files.map((file) => file.path));
-const forbiddenFile = findForbiddenPackagePath(files);
+const npmFiles = new Set(
+  JSON.parse(npmOutput)[0].files.map((file) => file.path)
+);
 
-if (forbiddenFile) {
-  throw new Error(`Package tarball contains forbidden path: ${forbiddenFile}`);
-}
+const yarnOutput = execFileSync(
+  "yarn",
+  ["pack", "--dry-run", "--json"],
+  { encoding: "utf8" }
+);
+const yarnFiles = new Set(
+  yarnOutput
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line).location)
+    .filter(Boolean)
+);
 
 const required = [
   ...exportedFiles,
@@ -49,11 +58,30 @@ const required = [
   "src/specs/NativeRNSharedElementTransitionModule.ts",
   "docs/SUPPORT_MATRIX.md",
   "RNSharedElement.podspec",
+  "ios/RNSharedElementHostComponentView.mm",
+  "ios/RNSharedElementTransitionComponentView.mm",
   "android/build.gradle",
+  "android/src/main/AndroidManifest.xml",
+  "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementPackage.java",
+  "android/src/newarch/java/com/ijzerenhein/sharedelement/RNSharedElementHostManager.java",
+  "android/src/newarch/java/com/ijzerenhein/sharedelement/RNSharedElementTransitionManager.java",
 ];
 
-for (const path of required) {
-  if (!files.has(path)) {
-    throw new Error(`Package tarball is missing: ${path}`);
+for (const [packer, files] of [
+  ["npm", npmFiles],
+  ["Yarn", yarnFiles],
+]) {
+  const forbiddenFile = findForbiddenPackagePath(files);
+
+  if (forbiddenFile) {
+    throw new Error(
+      `${packer} package tarball contains forbidden path: ${forbiddenFile}`
+    );
+  }
+
+  for (const path of required) {
+    if (!files.has(path)) {
+      throw new Error(`${packer} package tarball is missing: ${path}`);
+    }
   }
 }

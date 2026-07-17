@@ -3,7 +3,7 @@ import type { ViewProps } from "react-native";
 
 import { RNSharedElementHostView } from "./RNSharedElementHostView";
 import type { SharedElementNodeEvent } from "./specs/RNSharedElementHostNativeComponent";
-import type { SharedElementNode } from "./types";
+import type { SharedElementCaptureMode, SharedElementNode } from "./types";
 
 export { nodeFromRef } from "./nodeFromRef";
 
@@ -11,6 +11,13 @@ export type SharedElementProps = ViewProps &
   Readonly<{
     children: React.ReactNode;
     onNode?: (node: SharedElementNode | null) => void;
+    /**
+     * `hierarchy` captures the already-rendered native subtree as one immutable
+     * snapshot. `chrome` captures only the endpoint's interpolated surface
+     * style while the complete host subtree is concealed. Ordinary shared
+     * elements should keep the default semantic node capture.
+     */
+    captureMode?: SharedElementCaptureMode;
   }>;
 
 export class SharedElement extends React.PureComponent<SharedElementProps> {
@@ -25,6 +32,10 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
   componentDidUpdate(previous: SharedElementProps) {
     if (previous.onNode !== this.props.onNode && this.node) {
       previous.onNode?.(null);
+    }
+    if (previous.captureMode !== this.props.captureMode) {
+      this.updateNode();
+    } else if (previous.onNode !== this.props.onNode && this.node) {
       this.props.onNode?.(this.node);
     }
   }
@@ -37,7 +48,8 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
     if (
       this.node?.nodeHandle === node?.nodeHandle &&
       this.node?.surfaceId === node?.surfaceId &&
-      this.node?.mountGeneration === node?.mountGeneration
+      this.node?.mountGeneration === node?.mountGeneration &&
+      this.node?.captureMode === node?.captureMode
     ) {
       return;
     }
@@ -58,6 +70,7 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
       surfaceId: registration.surfaceId,
       mountGeneration: registration.mountGeneration,
       isParent: true,
+      captureMode: this.props.captureMode ?? "default",
       // Fabric can flatten a styled empty child into this host. Preserve the
       // declarative child props as a platform-neutral capture fallback.
       parentInstance: this,
@@ -109,7 +122,12 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
   };
 
   render() {
-    const { onNode: _onNode, children, ...viewProps } = this.props;
+    const {
+      onNode: _onNode,
+      captureMode: _captureMode,
+      children,
+      ...viewProps
+    } = this.props;
     return (
       <RNSharedElementHostView
         {...viewProps}

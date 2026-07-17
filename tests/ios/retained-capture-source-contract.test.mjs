@@ -24,14 +24,17 @@ test("retained capture is an additive opt-in Fabric prop on both platforms", () 
   assert.match(spec, /retainCapture\?: WithDefault<boolean, false>/);
   assert.match(spec, /refreshRetainedEnd\?: WithDefault<boolean, false>/);
   assert.match(spec, /concealStart\?: WithDefault<boolean, true>/);
+  assert.match(spec, /concealEnd\?: WithDefault<boolean, true>/);
   assert.match(spec, /moveContent\?: WithDefault<Int32, 0>/);
   assert.match(renderer, /retainCapture = false/);
   assert.match(renderer, /refreshRetainedEnd = false/);
   assert.match(renderer, /concealStart = true/);
+  assert.match(renderer, /concealEnd = true/);
   assert.match(renderer, /moveContent = "start"/);
   assert.match(renderer, /retainCapture=\{retainCapture\}/);
   assert.match(renderer, /refreshRetainedEnd=\{refreshRetainedEnd\}/);
   assert.match(renderer, /concealStart=\{concealStart\}/);
+  assert.match(renderer, /concealEnd=\{concealEnd\}/);
   assert.match(
     renderer,
     /moveContent=\{nativeMoveContentType\[moveContent\]\}/,
@@ -42,7 +45,15 @@ test("retained capture is an additive opt-in Fabric prop on both platforms", () 
   );
   assert.match(
     iosComponent,
-    /_transition\.moveContent = \(RNSharedElementMoveContent\)newProps\.moveContent/,
+    /_transition\.concealStart = newProps\.concealStart/,
+  );
+  assert.match(
+    iosComponent,
+    /_transition\.concealEnd = newProps\.concealEnd/,
+  );
+  assert.match(
+    iosComponent,
+    /moveContent:\(RNSharedElementMoveContent\)newProps\.moveContent/,
   );
   assert.match(
     androidManager,
@@ -56,9 +67,14 @@ test("retained capture is an additive opt-in Fabric prop on both platforms", () 
     androidManager,
     /setConcealStart[\s\S]*setPendingConcealStart\(concealStart\)/,
   );
+  assert.match(
+    androidManager,
+    /setConcealEnd[\s\S]*setPendingConcealEnd\(concealEnd\)/,
+  );
   assert.match(androidTransition, /boolean mRetainCapture = false/);
   assert.match(androidTransition, /boolean mRefreshRetainedEnd = false/);
   assert.match(androidTransition, /boolean mConcealStart = true/);
+  assert.match(androidTransition, /boolean mConcealEnd = true/);
   assert.match(
     androidTransition,
     /RNSharedElementMoveContent mMoveContent = RNSharedElementMoveContent\.START/,
@@ -68,7 +84,7 @@ test("retained capture is an additive opt-in Fabric prop on both platforms", () 
 test("retained reverse MOVE can fly refreshed END pixels over unchanged geometry", () => {
   assert.match(
     iosTransition,
-    /RNSharedElementMoveUsesEndContent[\s\S]*RNSharedElementMoveContentEnd[\s\S]*startContent == nil/,
+    /RNSharedElementMoveUsesEndContent[\s\S]*RNSharedElementMoveContentEnd[\s\S]*RNSharedElementEndpointRequiresContent/,
   );
   assert.match(
     iosTransition,
@@ -80,7 +96,7 @@ test("retained reverse MOVE can fly refreshed END pixels over unchanged geometry
   );
   assert.match(
     androidTransition,
-    /boolean moveUsesEndContent = moveUsesEndContent\(startContent, endContent\)/,
+    /boolean moveUsesEndContent = moveUsesEndContent\(\)/,
   );
   assert.match(
     androidTransition,
@@ -101,24 +117,20 @@ test("an explicitly configured END owner never falls back to START while END is 
     iosTransition.indexOf("- (void)updateNodeVisibility"),
     iosTransition.lastIndexOf("- (BOOL)isSessionReady"),
   );
-  const androidMoveSetter = androidTransition.slice(
-    androidTransition.indexOf("void setMoveContent"),
-    androidTransition.indexOf("void setResize"),
-  );
   const androidVisibility = androidTransition.slice(
     androidTransition.indexOf("private void updateNodeVisibility()"),
-    androidTransition.indexOf("private static boolean isItemReady"),
+    androidTransition.indexOf("private boolean isItemReady"),
   );
 
-  assert.match(iosMoveSetter, /\[self updateNodeVisibility\]/);
+  assert.match(iosMoveSetter, /\[self contentPolicyDidChange\]/);
   assert.match(
     iosVisibility,
-    /RNSharedElementMoveContentEnd[\s\S]*!_endNodeConfigured[\s\S]*endReady[\s\S]*rendererReady = rendererReady && selectedContentReady/,
+    /endpointRequiresContentAtIndex:ITEM_START[\s\S]*startReady[\s\S]*endpointRequiresContentAtIndex:ITEM_END[\s\S]*endReady[\s\S]*rendererReady = rendererReady && selectedContentReady/,
   );
-  assert.match(androidMoveSetter, /updateNodeVisibility\(\)/);
+  assert.match(androidTransition, /setPendingMoveContent/);
   assert.match(
     androidVisibility,
-    /RNSharedElementMoveContent\.END[\s\S]*endItem\.getNode\(\) == null[\s\S]*endReady[\s\S]*rendererReady = rendererReady && selectedContentReady/,
+    /endpointRequiresContent\(Item\.START\.getValue\(\)\)[\s\S]*startReady[\s\S]*endpointRequiresContent\(Item\.END\.getValue\(\)\)[\s\S]*endReady[\s\S]*rendererReady = rendererReady && selectedContentReady/,
   );
 });
 
@@ -140,7 +152,7 @@ test("iOS recalculates ancestor compensation for replacement and retained sessio
   );
 });
 
-test("concealStart changes only START visibility ownership", () => {
+test("endpoint conceal policies change only their visibility ownership", () => {
   const iosSetter = iosTransition.slice(
     iosTransition.indexOf("- (void)setConcealStart:"),
     iosTransition.indexOf("- (void)setActive:"),
@@ -151,10 +163,11 @@ test("concealStart changes only START visibility ownership", () => {
   );
   const androidVisibility = androidTransition.slice(
     androidTransition.indexOf("private void updateNodeVisibility()"),
-    androidTransition.indexOf("private static boolean isItemReady"),
+    androidTransition.indexOf("private boolean isItemReady"),
   );
 
   assert.match(iosSetter, /_concealStart = concealStart/);
+  assert.match(iosSetter, /_concealEnd = concealEnd/);
   assert.match(iosSetter, /\[self updateNodeVisibility\]/);
   assert.doesNotMatch(iosSetter, /restartSession|requestStylesAndContent/);
   assert.match(
@@ -162,8 +175,16 @@ test("concealStart changes only START visibility ownership", () => {
     /item == startItem && !_concealStart[\s\S]*hidden = NO/,
   );
   assert.match(
+    iosVisibility,
+    /item == endItem && !_concealEnd[\s\S]*hidden = NO/,
+  );
+  assert.match(
     androidVisibility,
     /item == startItem && !mConcealStart[\s\S]*hidden = false/,
+  );
+  assert.match(
+    androidVisibility,
+    /item == endItem && !mConcealEnd[\s\S]*hidden = false/,
   );
   assert.doesNotMatch(
     androidVisibility,

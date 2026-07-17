@@ -125,10 +125,14 @@ describe("native component contracts", () => {
       "view.setPendingRefreshRetainedEnd(refreshRetainedEnd)",
     );
     expect(manager).toContain("view.setPendingConcealStart(concealStart)");
-    expect(manager).toContain("view.setMoveContent(");
+    expect(manager).toContain("view.setPendingConcealEnd(concealEnd)");
+    expect(manager).toContain("view.setPendingAnimation(");
+    expect(manager).toContain("view.setPendingMoveContent(");
     expect(manager).toContain("view.commitPendingProps()");
     expect(transition).toContain("boolean mSessionCommitted = false");
     expect(transition).toContain("boolean mRetainCapture = false");
+    expect(transition).toContain("boolean mConcealStart = true");
+    expect(transition).toContain("boolean mConcealEnd = true");
     expect(transition).not.toContain("void setActive(final boolean active)");
   });
 
@@ -164,12 +168,10 @@ describe("native component contracts", () => {
       "moveContent={nativeMoveContentType[moveContent]}",
     );
     expect(iosComponent).toContain(
-      "_transition.moveContent = (RNSharedElementMoveContent)newProps.moveContent",
+      "moveContent:(RNSharedElementMoveContent)newProps.moveContent",
     );
     expect(iosTransition).toContain("RNSharedElementMoveUsesEndContent(");
-    expect(iosTransition).toContain(
-      "moveContent == RNSharedElementMoveContentEnd || startContent == nil",
-    );
+    expect(iosTransition).toContain("RNSharedElementEndpointRequiresContent(");
     expect(iosTransition).toMatch(
       /contentView1\.frame = moveUsesEndContent\s*\? geometryFrame\.endContent\s*: geometryFrame\.startContent/,
     );
@@ -177,11 +179,219 @@ describe("native component contracts", () => {
     expect(androidTransition).toContain(
       "mMoveContent = RNSharedElementMoveContent.START",
     );
-    expect(androidTransition).toContain(
-      "mMoveContent == RNSharedElementMoveContent.END || startContent == null",
-    );
+    expect(androidTransition).toContain("endpointRequiresContent(");
     expect(androidTransition).toContain(
       "mAnimation == RNSharedElementAnimation.MOVE && moveUsesEndContent",
+    );
+  });
+
+  it("carries hierarchy and chrome capture as explicit endpoint identity fields", () => {
+    const spec = readFileSync(
+      "src/specs/RNSharedElementTransitionNativeComponent.ts",
+      "utf8",
+    );
+    const props = readFileSync(
+      "src/internal/transitionProps.ts",
+      "utf8",
+    );
+    const iosComponent = readFileSync(
+      "ios/RNSharedElementTransitionComponentView.mm",
+      "utf8",
+    );
+    const iosNode = readFileSync("ios/RNSharedElementNode.m", "utf8");
+    const androidManager = readFileSync(
+      "android/src/newarch/java/com/ijzerenhein/sharedelement/RNSharedElementTransitionManager.java",
+      "utf8",
+    );
+    const androidKey = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementNodeKey.java",
+      "utf8",
+    );
+    const androidContent = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementContent.java",
+      "utf8",
+    );
+    const androidNode = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementNode.java",
+      "utf8",
+    );
+    const renderer = readFileSync(
+      "src/internal/SharedElementTransitionRenderer.tsx",
+      "utf8",
+    );
+    const webNode = readFileSync(
+      "src/web/RNSharedElementNode.web.ts",
+      "utf8",
+    );
+    const webContent = readFileSync(
+      "src/web/RNSharedElementContent.web.ts",
+      "utf8",
+    );
+    const webManager = readFileSync(
+      "src/web/RNSharedElementNodeManager.web.ts",
+      "utf8",
+    );
+
+    expect(spec).toContain("captureMode: Int32");
+    expect(props).toContain(
+      'nativeCaptureMode[node.captureMode ?? "default"]',
+    );
+    expect(iosComponent).toContain(
+      "captureMode:(RNSharedElementCaptureMode)captureMode",
+    );
+    expect(iosNode).toContain(
+      "_nodeKey.captureMode == RNSharedElementCaptureModeHierarchy",
+    );
+    expect(iosNode).toContain(
+      "_nodeKey.captureMode == RNSharedElementCaptureModeChrome",
+    );
+    expect(iosNode).toContain("RNSharedElementCaptureChrome()");
+    expect(iosNode).toContain("includesChrome:NO");
+    expect(androidManager).toContain(
+      'nodeMap.hasKey("captureMode") ? nodeMap.getInt("captureMode") : 0',
+    );
+    expect(androidKey).toContain("captureMode == other.captureMode");
+    expect(androidContent).toContain(
+      "captureMode == RNSharedElementCaptureMode.HIERARCHY",
+    );
+    expect(androidContent).toContain(
+      "captureMode == RNSharedElementCaptureMode.CHROME",
+    );
+    expect(androidContent).toContain(
+      "captureSnapshot(view, RNSharedElementContentMetadata.leafSnapshot())",
+    );
+    expect(androidContent).toContain(
+      "RNSharedElementContentMetadata.plain()",
+    );
+    expect(androidContent).toMatch(
+      /RNSharedElementCaptureMode\.CHROME[\s\S]*new RNSharedElementContent\(\s*null,\s*view\.getWidth\(\),\s*view\.getHeight\(\)/,
+    );
+    expect(androidNode).toContain(
+      "RNSharedElementContent.capture(view, mResolveStyle, mKey.captureMode)",
+    );
+    expect(androidNode).toContain(
+      "RNSharedElementContent.isReady(view, mKey.captureMode)",
+    );
+    expect(renderer).toContain('node.captureMode ?? "default"');
+    expect(webNode).toContain(
+      "this.captureMode !== RNSharedElementCaptureMode.Chrome",
+    );
+    expect(webContent).toContain("cloneNode(");
+    expect(webContent).toContain('clone.style.backgroundImage = "none"');
+    expect(webManager).toContain(
+      "`${isParent ? 1 : 0}:${captureMode}:${this.identityFor(",
+    );
+  });
+
+  it("keeps chrome capture content-free while leasing the complete endpoint host", () => {
+    const iosNode = readFileSync("ios/RNSharedElementNode.m", "utf8");
+    const androidNode = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementNode.java",
+      "utf8",
+    );
+    const androidHost = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementHostView.java",
+      "utf8",
+    );
+
+    const iosVisibility = iosNode.slice(
+      iosNode.indexOf("- (UIView*)visibilityView"),
+      iosNode.indexOf("- (BOOL)isExactSourceAttached"),
+    );
+    expect(iosVisibility).toContain(
+      "return _isParent ? _sourceView : _resolvedSource.view",
+    );
+    const androidHide = androidNode.slice(
+      androidNode.indexOf("void addHideRef()"),
+      androidNode.indexOf("void releaseHideRef()"),
+    );
+    expect(androidHide).toContain("View sourceView = getExactSourceView()");
+    expect(androidHide).toContain(
+      "((RNSharedElementHostView) sourceView).acquireVisibilityLease()",
+    );
+    expect(androidHost).toContain(
+      "super.setAlpha(visibilityLeaseCount > 0 ? 0.0f : alpha)",
+    );
+  });
+
+  it("keeps standard child resolution for chrome while the wrapper owns visibility", () => {
+    const iosNode = readFileSync("ios/RNSharedElementNode.m", "utf8");
+    const androidNode = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementNode.java",
+      "utf8",
+    );
+
+    const iosResolution = iosNode.slice(
+      iosNode.indexOf("- (void) updateResolvedSource:"),
+      iosNode.indexOf("- (UIView*)visibilityView"),
+    );
+    expect(iosResolution).toContain(
+      "_sourceView.subviews.count == 1 ? _sourceView.subviews.firstObject : _sourceView",
+    );
+    expect(iosResolution).not.toContain(
+      "RNSharedElementCaptureModeChrome",
+    );
+
+    const androidResolution = androidNode.slice(
+      androidNode.indexOf("View getResolvedView()"),
+      androidNode.indexOf("private static boolean isDescendantOf"),
+    );
+    expect(androidResolution).toContain("if (mIsParent)");
+    expect(androidResolution).toContain(
+      "view = ((ViewGroup) sourceView).getChildAt(0)",
+    );
+    expect(androidResolution).not.toContain(
+      "RNSharedElementCaptureMode.CHROME",
+    );
+  });
+
+  it("reports chrome through the existing normalized debug content type", () => {
+    const iosNode = readFileSync("ios/RNSharedElementNode.m", "utf8");
+    const androidMetadata = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementContentMetadata.java",
+      "utf8",
+    );
+    const measure = readFileSync("src/internal/measure.ts", "utf8");
+
+    expect(iosNode).toMatch(
+      /RNSharedElementCaptureChrome[\s\S]*type:RNSharedElementContentTypeSnapshotView/,
+    );
+    expect(androidMetadata).toContain('PLAIN("view")');
+    expect(measure).toContain('view: "snapshotView"');
+  });
+
+  it("creates independently owned chrome content for concurrent consumers", () => {
+    const iosNode = readFileSync("ios/RNSharedElementNode.m", "utf8");
+    const androidNode = readFileSync(
+      "android/src/main/java/com/ijzerenhein/sharedelement/RNSharedElementNode.java",
+      "utf8",
+    );
+
+    const iosCapture = iosNode.slice(
+      iosNode.indexOf(
+        "if (_nodeKey.captureMode == RNSharedElementCaptureModeHierarchy",
+      ),
+      iosNode.indexOf("RNSharedElementContent* content;"),
+    );
+    expect(iosCapture).toContain(
+      "index < _contentRequests.count; index++",
+    );
+    expect(iosCapture).toContain("RNSharedElementCaptureChrome()");
+    expect(iosCapture).toContain("didLoadContent:contents[index]");
+
+    const androidCapture = androidNode.slice(
+      androidNode.indexOf(
+        "ArrayList<RNSharedElementContent> captures =",
+      ),
+      androidNode.indexOf("// Notify callbacks", androidNode.indexOf(
+        "ArrayList<RNSharedElementContent> captures =",
+      )),
+    );
+    expect(androidCapture).toContain(
+      "index < mContentRequests.size(); index++",
+    );
+    expect(androidCapture).toContain(
+      "RNSharedElementContent.capture(view, mResolveStyle, mKey.captureMode)",
     );
   });
 
@@ -211,8 +421,15 @@ describe("native component contracts", () => {
     expect(spec).toContain("retainCapture?: WithDefault<boolean, false>");
     expect(spec).toContain("refreshRetainedEnd?: WithDefault<boolean, false>");
     expect(spec).toContain("concealStart?: WithDefault<boolean, true>");
+    expect(spec).toContain("concealEnd?: WithDefault<boolean, true>");
     expect(iosComponent).toContain(
       "_transition.retainCapture = newProps.retainCapture",
+    );
+    expect(iosComponent).toContain(
+      "_transition.concealStart = newProps.concealStart",
+    );
+    expect(iosComponent).toContain(
+      "_transition.concealEnd = newProps.concealEnd",
     );
     expect(iosTransition).toContain("BOOL canRetain = _retainCapture");
     expect(iosTransition).toContain("[self isSessionReady]");
@@ -244,7 +461,7 @@ describe("native component contracts", () => {
     expect(androidResume).not.toContain("Item.START.getValue()");
   });
 
-  it("keeps concealStart isolated to START visibility leasing", () => {
+  it("keeps endpoint conceal policies isolated to their visibility leases", () => {
     const iosTransition = readFileSync(
       "ios/RNSharedElementTransition.m",
       "utf8",
@@ -259,21 +476,54 @@ describe("native component contracts", () => {
     );
     const androidVisibility = androidTransition.slice(
       androidTransition.indexOf("private void updateNodeVisibility()"),
-      androidTransition.indexOf("private static boolean isItemReady"),
+      androidTransition.indexOf("private boolean isItemReady"),
     );
 
     expect(iosSetter).toContain("[self updateNodeVisibility]");
+    expect(iosSetter).toContain("_concealStart = concealStart");
+    expect(iosSetter).toContain("_concealEnd = concealEnd");
     expect(iosSetter).not.toContain("restartSession");
     expect(iosSetter).not.toContain("requestStylesAndContent");
     expect(iosTransition).toContain(
       "if (item == startItem && !_concealStart) hidden = NO",
     );
+    expect(iosTransition).toContain(
+      "if (item == endItem && !_concealEnd) hidden = NO",
+    );
     expect(androidVisibility).toContain(
       "if (item == startItem && !mConcealStart) hidden = false",
+    );
+    expect(androidVisibility).toContain(
+      "if (item == endItem && !mConcealEnd) hidden = false",
     );
     expect(androidTransition).toContain(
       "if (visibilityPolicyChanged) updateNodeVisibility()",
     );
+    expect(androidTransition).toContain(
+      "nextConcealEnd != mConcealEnd",
+    );
+  });
+
+  it("mirrors endpoint conceal policies on the historical web renderer", () => {
+    const webTransition = readFileSync(
+      "src/web/RNSharedElementTransition.web.ts",
+      "utf8",
+    );
+    const webView = readFileSync(
+      "src/RNSharedElementTransitionView.web.tsx",
+      "utf8",
+    );
+
+    expect(webTransition).toContain("public concealStart: boolean = true");
+    expect(webTransition).toContain("public concealEnd: boolean = true");
+    expect(webTransition).toContain(
+      'item.name === "start" && !this.concealStart',
+    );
+    expect(webTransition).toContain(
+      'item.name === "end" && !this.concealEnd',
+    );
+    expect(webView).toContain("transition.concealStart = concealStart");
+    expect(webView).toContain("transition.concealEnd = concealEnd");
   });
 
   it("keeps the Fabric transition host frame immutable during progress", () => {
@@ -306,7 +556,8 @@ describe("native component contracts", () => {
     expect(node).toContain("layer.opacity = rootOpacity");
     expect(node).not.toContain("_contentCache");
     expect(node).not.toContain("_styleCache");
-    expect(node).toContain("_hiddenViewWasHidden = visibilityView.hidden");
+    expect(node).toContain("_leasedViewOpacity = visibilityView.layer.opacity");
+    expect(node).toContain("visibilityView.layer.opacity = 0.0f");
     expect(node).toContain("isExactSourceAttached");
     expect(node).toContain("rnse_acquireVisibilityLease");
     expect(transition).toContain("applyShadowStyle:interpolatedStyle");
@@ -316,6 +567,31 @@ describe("native component contracts", () => {
     expect(transition).toContain("endIncludesChrome");
     expect(transition).toContain("self.opaque = NO");
     expect(transition).toContain("self.backgroundColor = UIColor.clearColor");
+  });
+
+  it("lets the iOS host track desired opacity while native visibility is leased", () => {
+    const host = readFileSync(
+      "ios/RNSharedElementHostComponentView.mm",
+      "utf8",
+    );
+    const node = readFileSync("ios/RNSharedElementNode.m", "utf8");
+
+    expect(host).toContain("CGFloat _requestedOpacity");
+    expect(host).toContain("- (CGFloat)rnse_requestedOpacity");
+    expect(host).toContain(
+      "_requestedOpacity = (CGFloat)newViewProps.opacity",
+    );
+    expect(host).toContain("RNSharedElementSetOpacityWithoutActions");
+    expect(host).toContain(
+      "RNSharedElementSetOpacityWithoutActions(self.layer, 0.0f)",
+    );
+    expect(host).toContain(
+      "RNSharedElementSetOpacityWithoutActions(self.layer, _requestedOpacity)",
+    );
+    expect(host).toContain("[super setHidden:YES]");
+    expect(node).toContain("rnse_requestedOpacity");
+    expect(node).toContain("view == _leasedView");
+    expect(node).toContain("style.opacity =");
   });
 
   it("lets the Android host track desired alpha while native visibility is leased", () => {

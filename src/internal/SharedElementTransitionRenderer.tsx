@@ -68,8 +68,10 @@ let availabilityWarningShown = false;
 function endpointIdentityKey(endpoint: SharedElementEndpoint) {
   const key = (node: SharedElementEndpoint["node"]) =>
     node
-      ? `${node.nodeHandle}:${node.surfaceId ?? 0}:${node.mountGeneration ?? 0}`
-      : "0:0:0";
+      ? `${node.nodeHandle}:${node.surfaceId ?? 0}:${node.mountGeneration ?? 0}:${
+          node.captureMode ?? "default"
+        }`
+      : "0:0:0:default";
   return `${key(endpoint.node)}@${key(endpoint.ancestor)}`;
 }
 
@@ -179,6 +181,7 @@ export function SharedElementTransitionRenderer({
   retainCapture = false,
   refreshRetainedEnd = false,
   concealStart = true,
+  concealEnd = true,
   animation = "move",
   moveContent = "start",
   resize = "auto",
@@ -247,6 +250,7 @@ export function SharedElementTransitionRenderer({
         retainCapture={retainCapture}
         refreshRetainedEnd={refreshRetainedEnd}
         concealStart={concealStart}
+        concealEnd={concealEnd}
         animation={nativeAnimationType[animation]}
         moveContent={nativeMoveContentType[moveContent]}
         resize={nativeResizeType[resize]}

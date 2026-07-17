@@ -23,6 +23,7 @@ test("node cache identity includes every endpoint dimension", () => {
     "_reactTag",
     "_mountGeneration",
     "_isParent",
+    "_captureMode",
     "_ancestorSurfaceId",
     "_ancestorTag",
     "_ancestorGeneration",
@@ -72,11 +73,37 @@ test("Fabric registration uses exact surface and window-scoped ownership", () =>
   assert.doesNotMatch(registry, /surfaceIdForView/);
 });
 
+test("Fabric visibility leases zero composited opacity and preserve declarative opacity", () => {
+  assert.match(host, /CGFloat _requestedOpacity;/);
+  assert.match(
+    host,
+    /_requestedOpacity = \(CGFloat\)newViewProps\.opacity;/,
+  );
+  assert.match(
+    host,
+    /RNSharedElementSetOpacityWithoutActions\(self\.layer, 0\.0f\);/,
+  );
+  assert.match(
+    host,
+    /RNSharedElementSetOpacityWithoutActions\(self\.layer, _requestedOpacity\);/,
+  );
+  assert.match(host, /\[CATransaction setDisableActions:YES\];/);
+  assert.match(host, /\[super setHidden:YES\];/);
+  assert.match(node, /_leasedViewOpacity = visibilityView\.layer\.opacity;/);
+  assert.match(node, /visibilityView\.layer\.opacity = 0\.0f;/);
+  assert.match(node, /view == _leasedView/);
+  assert.match(node, /rnse_requestedOpacity/);
+});
+
 test("Fabric transition preserves composite identity through acquisition", () => {
   assert.match(transition, /registry\.nodeManager/);
   assert.match(transition, /initWithSurfaceId:\(int32_t\)surfaceId/);
   assert.match(transition, /mountGeneration:\(int32_t\)mountGeneration/);
   assert.match(transition, /isParent:isParent/);
+  assert.match(
+    transition,
+    /captureMode:\(RNSharedElementCaptureMode\)captureMode/,
+  );
   assert.match(transition, /ancestorSurfaceId:\(int32_t\)ancestorSurfaceId/);
   assert.match(transition, /ancestorTag:\(int32_t\)ancestorHandle/);
   assert.match(

@@ -216,4 +216,88 @@ describe("SharedElement registration ownership", () => {
       expect.objectContaining({ parentInstance: component }),
     );
   });
+
+  it("keeps captureMode out of the native host props", () => {
+    const component = new SharedElement({
+      captureMode: "chrome",
+      children: null,
+    });
+
+    const rendered = component.render();
+
+    expect(rendered.props.captureMode).toBeUndefined();
+  });
+
+  it("publishes chrome as part of the exact endpoint identity", () => {
+    const onNode = jest.fn();
+    const component = new SharedElement({
+      captureMode: "chrome",
+      children: null,
+      onNode,
+    });
+    const internals = component as unknown as {
+      hostRef: object;
+      registration: {
+        nodeHandle: number;
+        surfaceId: number;
+        mountGeneration: number;
+      };
+      updateNode(): void;
+    };
+    internals.hostRef = {};
+    internals.registration = {
+      nodeHandle: 42,
+      surfaceId: 7,
+      mountGeneration: 3,
+    };
+
+    internals.updateNode();
+
+    expect(onNode).toHaveBeenCalledWith(
+      expect.objectContaining({ captureMode: "chrome" }),
+    );
+  });
+
+  it("republishes the exact host identity when capture policy changes", () => {
+    const onNode = jest.fn();
+    const component = new SharedElement({
+      captureMode: "hierarchy",
+      children: null,
+      onNode,
+    });
+    const internals = component as unknown as {
+      hostRef: object;
+      registration: {
+        nodeHandle: number;
+        surfaceId: number;
+        mountGeneration: number;
+      };
+      updateNode(): void;
+    };
+    internals.hostRef = {};
+    internals.registration = {
+      nodeHandle: 42,
+      surfaceId: 7,
+      mountGeneration: 3,
+    };
+    internals.updateNode();
+    expect(onNode).toHaveBeenLastCalledWith(
+      expect.objectContaining({ captureMode: "hierarchy" }),
+    );
+
+    const previous = component.props;
+    (
+      component as unknown as {
+        props: SharedElementProps;
+      }
+    ).props = {
+      ...previous,
+      captureMode: "default",
+    };
+    component.componentDidUpdate(previous);
+
+    expect(onNode).toHaveBeenLastCalledWith(
+      expect.objectContaining({ captureMode: "default" }),
+    );
+  });
 });

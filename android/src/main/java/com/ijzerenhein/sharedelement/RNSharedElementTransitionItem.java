@@ -160,6 +160,27 @@ class RNSharedElementTransitionItem {
     mContentRequest = request;
   }
 
+  /**
+   * Reconciles a content-policy change without invalidating style or geometry.
+   * A newly selected endpoint is armed for capture; an endpoint that became
+   * geometry-only cancels its pending pixel request but keeps any immutable
+   * descriptor already owned by the session.
+   */
+  void reconcileContentRequirement(boolean required) {
+    if (required) {
+      if (mNode != null && mContent == null && mContentRequest == null) {
+        mNeedsContent = true;
+      }
+      return;
+    }
+
+    if (mNode != null && mContentRequest != null) {
+      mNode.cancelRequest(mContentRequest);
+    }
+    mContentRequest = null;
+    if (mNode != null && mContent == null) mNeedsContent = true;
+  }
+
   void cancelRequests() {
     if (mNode != null) {
       mNode.cancelRequest(mStyleRequest);

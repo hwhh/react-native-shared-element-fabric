@@ -13,6 +13,12 @@ typedef NS_ENUM(NSInteger, RNSharedElementContentType) {
     RNSharedElementContentTypeRawImage = 3
 };
 
+typedef NS_ENUM(NSInteger, RNSharedElementCaptureMode) {
+    RNSharedElementCaptureModeDefault = 0,
+    RNSharedElementCaptureModeHierarchy = 1,
+    RNSharedElementCaptureModeChrome = 2
+};
+
 typedef NS_ENUM(NSInteger, RNSharedElementAnimation) {
     RNSharedElementAnimationMove = 0,
     RNSharedElementAnimationFade = 1,

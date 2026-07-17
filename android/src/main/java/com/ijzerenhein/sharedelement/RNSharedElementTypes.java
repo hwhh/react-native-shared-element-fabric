@@ -32,6 +32,24 @@ enum RNSharedElementMoveContent {
   }
 }
 
+enum RNSharedElementCaptureMode {
+  DEFAULT(0),
+  HIERARCHY(1),
+  CHROME(2);
+
+  private final int value;
+
+  RNSharedElementCaptureMode(final int newValue) {
+    value = newValue;
+  }
+
+  static RNSharedElementCaptureMode fromValue(int value) {
+    if (value == HIERARCHY.value) return HIERARCHY;
+    if (value == CHROME.value) return CHROME;
+    return DEFAULT;
+  }
+}
+
 enum RNSharedElementResize {
   AUTO(0),
   STRETCH(1),

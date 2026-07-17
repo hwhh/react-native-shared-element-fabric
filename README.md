@@ -78,7 +78,7 @@ the consuming repository's `GITHUB_TOKEN` after granting that repository package
 access. Install the pinned prerelease:
 
 ```bash
-yarn add @hwhh/react-native-shared-element@0.9.0-rc0-fabric.6
+yarn add @hwhh/react-native-shared-element@0.9.0-rc0-fabric.7
 ```
 
 Do not install the unscoped `react-native-shared-element` package: that name resolves to
@@ -149,7 +149,8 @@ If you are coming from the upstream (old-architecture) package:
 3. **Existing primitive usage remains compatible** — `<SharedElement>`,
    `<SharedElementTransition>` and `nodeFromRef` retain the upstream API. New coordinators
    can additionally use `transitionId`, `active`, `retainCapture`, `refreshRetainedEnd`,
-   `concealStart`, `moveContent`, and `onLifecycle` for deterministic session ownership.
+   `concealStart`, `concealEnd`, `moveContent`, and `onLifecycle` for deterministic
+   session ownership.
 4. **`react-native reset-cache` / clean pods.** Reinstall pods so the codegen build phase
    regenerates `RNSharedElementSpec`.
 5. If you retain the legacy JS-stack adapter, use its documented transform-free screen
@@ -173,6 +174,16 @@ package, which does not own the deterministic native-stack handoff described her
   the coordinator.
 - **Immutable content.** Native image and subtree adapters capture once per session. The
   frame renderer never traverses or mutates a live React view or Fresco hierarchy.
+- **Explicit hierarchy backdrops.** `captureMode="hierarchy"` lets a coordinator retain
+  one fixed-geometry native scene snapshot. iOS uses a lightweight UIKit replicant for
+  ordinary native views and a bounded, committed hierarchy raster for Fabric roots;
+  Android forces one baked full-view capture. If UIKit cannot replay the presentation
+  hierarchy, iOS degrades to the model layer and may omit render-server-only effects.
+  Ordinary shared elements retain semantic capture.
+- **Style-only moving surfaces.** `captureMode="chrome"` captures endpoint geometry and
+  interpolated background, border, radius, opacity, and shadow without descendant pixels.
+  The complete `<SharedElement>` host is still visibility-leased, leaving a clean hole for
+  a retained scene backdrop while semantic title/image/avatar endpoints fly independently.
 - **Driver-neutral rendering.** The root export retains RN Animated native-driver support;
   `@hwhh/react-native-shared-element/reanimated` maps a Reanimated 4 shared value onto the same
   native engine.
@@ -360,14 +371,22 @@ The `<SharedElement>` component accepts a single child and returns a `node` to i
 
 #### Props
 
-| Property        | Type       | Description                                                                          |
-| --------------- | ---------- | ------------------------------------------------------------------------------------ |
-| `children`      | `element`  | A single child component, which must map to a real view in the native view hierarchy |
-| `onNode`        | `function` | Event handler that sets or unsets the node-handle                                    |
-| `View props...` |            | Other props supported by View                                                        |
+| Property        | Type                       | Description                                                                                     |
+| --------------- | -------------------------- | ----------------------------------------------------------------------------------------------- |
+| `children`      | `element`                  | A single child component, which must map to a real view in the native view hierarchy            |
+| `onNode`        | `function`                 | Event handler that sets or unsets the node-handle                                               |
+| `captureMode`   | `"default" \| "hierarchy" \| "chrome"` | Semantic capture, fixed-geometry hierarchy backdrop, or style-only surface capture |
+| `View props...` |                            | Other props supported by View                                                                   |
 
 `nodeFromRef(ref)` returns a `SharedElementNode` handle for an arbitrary view ref, used to
 supply the `ancestor` for a start/end node.
+
+`chrome` never copies descendant pixels. It still conceals the complete native host subtree
+while the transition clone is active, so use separate semantic shared elements for any title,
+image, amount, or avatar that should remain visible over the moving surface. It follows the
+normal `<SharedElement>` endpoint rule: measurement and style come from the single resolved
+child, while visibility belongs to the wrapper host. Put the surface background, radius,
+border, and shadow on that child.
 
 ### SharedElementTransition
 
@@ -389,6 +408,7 @@ The `<SharedElementTransition>` component executes a shared element transition n
 | `retainCapture`      | `boolean`                                                  | Opt-in retention of a fully-ready inactive capture for same-session reactivation (default = `false`)        |
 | `refreshRetainedEnd` | `boolean`                                                  | Refresh an attached END on retained reactivation while keeping START pinned (default = `false`)             |
 | `concealStart`       | `boolean`                                                  | Lease START invisible while its clone renders; false leaves the real START visible (default = `true`)       |
+| `concealEnd`         | `boolean`                                                  | Lease END invisible while its clone renders; false leaves the real END visible (default = `true`)           |
 | `animation`          | [SharedElementAnimation](#sharedelementanimation)          | Type of animation, e.g. move start element or cross-fade between start- and end elements (default = `move`) |
 | `moveContent`        | `"start"` \| `"end"`                                       | Immutable endpoint pixels rendered by `move`; geometry still interpolates START -> END (default = `start`)  |
 | `resize`             | [SharedElementResize](#sharedelementresize)                | Resize behavior (default = `auto`)                                                                          |
@@ -404,17 +424,19 @@ default; with `refreshRetainedEnd`, an attached END is recaptured and `ready` wa
 that refresh, while a detached END still reuses its descriptor. A new identity, capture
 failure, or `retainCapture={false}` releases the retained content.
 
-`concealStart` controls only the real START endpoint's visibility lease. It does not
-change capture, readiness, geometry, or clone rendering. This lets a coordinator keep a
-persistent gesture-owning navigator host visible during an interactive reverse while
-ordinary semantic and surface elements retain the default concealment behavior.
+`concealStart` and `concealEnd` independently control only their real endpoint's
+visibility lease. They do not change capture, readiness, geometry, or clone rendering.
+This lets a coordinator keep a persistent gesture-owning or scene-root host visible
+while ordinary semantic and surface elements retain the default concealment behavior.
 
 `moveContent` separates pixel identity from direction. The default `"start"` preserves
 upstream MOVE behavior. A retained reverse can set `moveContent="end"`, refresh END, and
 drive the same progress value from 1 back to 0. Native then flies the current detail
 pixels over END -> START geometry without swapping endpoint identities or recapturing the
-list card. If the selected endpoint is absent, MOVE falls back to the sole available
-content so one-sided transitions remain compatible.
+list card. MOVE captures pixels only for that selected owner; the opposite endpoint still
+provides native style, clipping, ancestor, and geometry without a bitmap/subtree capture.
+If the selected endpoint is absent, MOVE falls back to the sole available content so
+one-sided transitions remain compatible. Fade variants continue capturing both endpoints.
 
 ### Transitions effects
 

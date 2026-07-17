@@ -6,6 +6,34 @@ All notable changes to this fork are documented here. This project adheres to
 `0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
+## [0.9.0-rc0-fabric.7] - 2026-07-16
+
+### Added
+
+- `captureMode="hierarchy"` retains one committed native-hierarchy capture per
+  consumer for fixed-geometry scene backdrops.
+- `captureMode="chrome"` retains endpoint geometry and interpolated surface
+  chrome without descendant pixels, while preserving whole-host visibility
+  leasing for clean backdrop composition.
+- `concealEnd` independently controls the END visibility lease, mirroring
+  `concealStart`; both preserve the default endpoint-concealment behavior.
+
+### Fixed
+
+- Native-stack backdrop capture no longer hides the visible scene while
+  staging, and forces full-view hierarchy ownership on both platforms.
+- iOS visibility leases now conceal nested Fabric hosts with transaction-free
+  zero opacity while preserving their requested opacity and hidden state.
+  Parent hierarchy captures therefore exclude independently moving semantic
+  descendants without fading or restoring them to the wrong style.
+
+### Changed
+
+- MOVE now captures pixels only from its selected `moveContent` endpoint. The
+  opposite endpoint supplies style and geometry readiness without paying for a
+  bitmap or hierarchy capture; one-sided fallback and all fade captures retain
+  their existing semantics.
+
 ## [0.9.0-rc0-fabric.6] - 2026-07-14
 
 ### Added

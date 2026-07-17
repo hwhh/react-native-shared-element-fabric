@@ -44,6 +44,8 @@ export type SharedElementTransitionProps = Readonly<{
   refreshRetainedEnd?: boolean;
   /** Keep START's real native endpoint concealed while its clone is visible. */
   concealStart?: boolean;
+  /** Keep END's real native endpoint concealed while its clone is visible. */
+  concealEnd?: boolean;
   animation?: SharedElementAnimation;
   /**
    * Immutable endpoint pixels rendered by `animation="move"`. Geometry and
