@@ -80,12 +80,17 @@ static CGFloat RNSharedElementShadowPlaneOpacity(
 static BOOL RNSharedElementMoveUsesEndContent(
   RNSharedElementAnimation animation,
   RNSharedElementMoveContent moveContent,
-  RNSharedElementContent* startContent,
-  RNSharedElementContent* endContent)
+  BOOL startConfigured,
+  BOOL endConfigured)
 {
   return animation == RNSharedElementAnimationMove &&
-    endContent != nil &&
-    (moveContent == RNSharedElementMoveContentEnd || startContent == nil);
+    RNSharedElementEndpointRequiresContent(
+      YES,
+      moveContent == RNSharedElementMoveContentEnd,
+      startConfigured,
+      endConfigured,
+      YES
+    );
 }
 
 @interface RNSharedElementTransition ()
@@ -93,6 +98,7 @@ static BOOL RNSharedElementMoveUsesEndContent(
 - (void)reloadContentRenderers;
 - (void)requestStylesAndContent;
 - (void)cancelRequestsForItemAtIndex:(NSUInteger)index;
+- (void)cancelContentRequestForItemAtIndex:(NSUInteger)index;
 - (void)cancelPendingRequests;
 - (void)cancelCaptureTimer;
 - (void)cancelCaptureTracking;
@@ -102,6 +108,9 @@ static BOOL RNSharedElementMoveUsesEndContent(
 - (void)prepareRetainedReactivation;
 - (BOOL)isEndpointReadyAtIndex:(NSUInteger)endpointIndex
                  ancestorIndex:(NSUInteger)ancestorIndex;
+- (BOOL)endpointRequiresContentAtIndex:(NSUInteger)endpointIndex;
+- (void)reconcileContentRequirements;
+- (void)contentPolicyDidChange;
 @end
 
 @implementation RNSharedElementTransition
@@ -153,6 +162,7 @@ static BOOL RNSharedElementMoveUsesEndContent(
     _retainCapture = NO;
     _refreshRetainedEnd = NO;
     _concealStart = YES;
+    _concealEnd = YES;
     _animation = RNSharedElementAnimationMove;
     _moveContent = RNSharedElementMoveContentStart;
     _resize = RNSharedElementResizeAuto;
@@ -327,7 +337,59 @@ static BOOL RNSharedElementMoveUsesEndContent(
   }
   _startNodeConfigured = startConfigured;
   _endNodeConfigured = endConfigured;
+  // Fabric applies configured flags before replacing the endpoint slots. Only
+  // reconcile requests here; finalization evaluates visibility/lifecycle once
+  // the complete endpoint transaction is installed.
   [self resetReadiness];
+  [self reconcileContentRequirements];
+}
+
+- (void)cancelContentRequestForItemAtIndex:(NSUInteger)index
+{
+  RNSharedElementTransitionItem* item = [_items objectAtIndex:index];
+  [item.node cancelRequest:_contentRequests[index]];
+  _contentRequests[index] = nil;
+  if (item.node != nil && item.content == nil) item.needsContent = YES;
+}
+
+- (BOOL)endpointRequiresContentAtIndex:(NSUInteger)endpointIndex
+{
+  if (endpointIndex != ITEM_START && endpointIndex != ITEM_END) return NO;
+  return RNSharedElementEndpointRequiresContent(
+    _animation == RNSharedElementAnimationMove,
+    _moveContent == RNSharedElementMoveContentEnd,
+    _startNodeConfigured,
+    _endNodeConfigured,
+    endpointIndex == ITEM_END
+  );
+}
+
+- (void)reconcileContentRequirements
+{
+  const NSUInteger endpointIndexes[] = { ITEM_START, ITEM_END };
+  for (NSUInteger endpoint = 0; endpoint < 2; endpoint++) {
+    NSUInteger itemIndex = endpointIndexes[endpoint];
+    RNSharedElementTransitionItem* item = [_items objectAtIndex:itemIndex];
+    if ([self endpointRequiresContentAtIndex:itemIndex]) {
+      if (item.node != nil &&
+          item.content == nil &&
+          _contentRequests[itemIndex] == nil) {
+        item.needsContent = YES;
+      }
+    } else {
+      [self cancelContentRequestForItemAtIndex:itemIndex];
+    }
+  }
+}
+
+- (void)contentPolicyDidChange
+{
+  [self resetReadiness];
+  [self reconcileContentRequirements];
+  [self requestStylesAndContent];
+  [self reloadContentRenderers];
+  [self updateStyle];
+  [self updateNodeVisibility];
 }
 
 - (void)setNodePosition:(CGFloat)nodePosition
@@ -377,6 +439,13 @@ static BOOL RNSharedElementMoveUsesEndContent(
   [self updateNodeVisibility];
 }
 
+- (void)setConcealEnd:(BOOL)concealEnd
+{
+  if (_concealEnd == concealEnd) return;
+  _concealEnd = concealEnd;
+  [self updateNodeVisibility];
+}
+
 - (void)setActive:(BOOL)active
 {
   // A failed capture is terminal for its immutable session. React may still
@@ -422,22 +491,21 @@ static BOOL RNSharedElementMoveUsesEndContent(
 
 - (void) setAnimation:(RNSharedElementAnimation)animation
 {
-  if (_animation != animation) {
-    _animation = animation;
-    [self reloadContentRenderers];
-    [self updateStyle];
-    [self updateNodeVisibility];
-  }
+  [self setAnimation:animation moveContent:_moveContent];
 }
 
 - (void)setMoveContent:(RNSharedElementMoveContent)moveContent
 {
-  if (_moveContent != moveContent) {
-    _moveContent = moveContent;
-    [self reloadContentRenderers];
-    [self updateStyle];
-    [self updateNodeVisibility];
-  }
+  [self setAnimation:_animation moveContent:moveContent];
+}
+
+- (void)setAnimation:(RNSharedElementAnimation)animation
+          moveContent:(RNSharedElementMoveContent)moveContent
+{
+  if (_animation == animation && _moveContent == moveContent) return;
+  _animation = animation;
+  _moveContent = moveContent;
+  [self contentPolicyDidChange];
 }
 
 - (void) setResize:(RNSharedElementResize)resize
@@ -467,14 +535,12 @@ static BOOL RNSharedElementMoveUsesEndContent(
   BOOL rendererReady = _refreshingRetainedCapture
     ? [self isSessionReady]
     : startReady || (!_startNodeConfigured && endReady);
-  // An explicitly configured END pixel owner is not interchangeable with
-  // START. Keep the clone hidden until END is immutable instead of briefly
-  // rendering START and snapping when the END capture arrives.
-  BOOL selectedContentReady =
-    _animation != RNSharedElementAnimationMove ||
-    _moveContent != RNSharedElementMoveContentEnd ||
-    !_endNodeConfigured ||
-    endReady;
+  // The selected MOVE owner is never substituted while its pixels are pending.
+  // A one-sided transition selects its sole endpoint through the same policy.
+  BOOL selectedContentReady = _animation != RNSharedElementAnimationMove ||
+    ([self endpointRequiresContentAtIndex:ITEM_START]
+      ? startReady
+      : ([self endpointRequiresContentAtIndex:ITEM_END] ? endReady : NO));
   rendererReady = rendererReady && selectedContentReady;
   _outerStyleView.hidden = !_active || !rendererReady;
   for (RNSharedElementTransitionItem* item in _items) {
@@ -486,6 +552,7 @@ static BOOL RNSharedElementMoveUsesEndContent(
       : (item == endItem && endReady);
     BOOL hidden = _active && rendererReady && endpointReady;
     if (item == startItem && !_concealStart) hidden = NO;
+    if (item == endItem && !_concealEnd) hidden = NO;
     if (hidden && (_animation == RNSharedElementAnimationFadeIn) && [item.name isEqualToString:@"startNode"]) hidden = NO;
     if (hidden && (_animation == RNSharedElementAnimationFadeOut) && [item.name isEqualToString:@"endNode"]) hidden = NO;
     item.hidden = hidden;
@@ -538,7 +605,8 @@ static BOOL RNSharedElementMoveUsesEndContent(
   return configured &&
     endpoint.node != nil &&
     endpoint.style != nil &&
-    endpoint.content != nil &&
+    (![self endpointRequiresContentAtIndex:endpointIndex] ||
+     endpoint.content != nil) &&
     (ancestor.node == nil || ancestor.style != nil);
 }
 
@@ -706,7 +774,7 @@ static BOOL RNSharedElementMoveUsesEndContent(
     // later than the transition, so the node resolves on a subsequent
     // updateProps). Without this, late nodes get their style but never their
     // content, and the flying clone renders blank. Mirror the initial-pass block.
-    if (item.needsContent) {
+    if (item.needsContent && [self endpointRequiresContentAtIndex:index]) {
       item.needsContent = NO;
       RNSharedElementNode* requestedNode = item.node;
       RNSharedElementNodeRequest* request =
@@ -760,8 +828,8 @@ static BOOL RNSharedElementMoveUsesEndContent(
   BOOL moveUsesEndContent = RNSharedElementMoveUsesEndContent(
     _animation,
     _moveContent,
-    startContent,
-    endContent
+    _startNodeConfigured,
+    _endNodeConfigured
   );
   RNSharedElementContent* primaryContent =
     moveUsesEndContent ? endContent : startContent;
@@ -791,6 +859,10 @@ static BOOL RNSharedElementMoveUsesEndContent(
   RNSharedElementNodeRequest* pendingRequest = _contentRequests[index];
   if (pendingRequest != nil && pendingRequest != request) return;
   if (pendingRequest == request) _contentRequests[index] = nil;
+  if (![self endpointRequiresContentAtIndex:index]) {
+    item.needsContent = item.node != nil && item.content == nil;
+    return;
+  }
   item.content = content;
 
   [self reloadContentRenderers];
@@ -1169,8 +1241,8 @@ static BOOL RNSharedElementMoveUsesEndContent(
   BOOL moveUsesEndContent = RNSharedElementMoveUsesEndContent(
     _animation,
     _moveContent,
-    startContent,
-    endContent
+    _startNodeConfigured,
+    _endNodeConfigured
   );
   RNSharedElementContent* primaryContent = moveUsesEndContent
     ? endContent

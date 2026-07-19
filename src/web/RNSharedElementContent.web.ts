@@ -4,10 +4,31 @@ import type { IHTMLElement } from "./types";
 export class RNSharedElementContent {
   public readonly element: IHTMLElement;
   public readonly size: Rect;
+  public readonly cloneDescendants: boolean;
 
-  constructor(element: IHTMLElement, size: Rect) {
+  constructor(
+    element: IHTMLElement,
+    size: Rect,
+    cloneDescendants: boolean = true
+  ) {
     this.element = element;
     this.size = size;
+    this.cloneDescendants = cloneDescendants;
+  }
+
+  cloneElement(): IHTMLElement {
+    const clone = this.element.cloneNode(
+      this.cloneDescendants
+    ) as IHTMLElement;
+    if (!this.cloneDescendants) {
+      // A shallow clone retains surface classes/inline chrome while excluding
+      // descendant content. Clear root image sources as well so IMG and
+      // CSS-background endpoints remain style-only.
+      clone.removeAttribute("src");
+      clone.removeAttribute("srcset");
+      clone.style.backgroundImage = "none";
+    }
+    return clone;
   }
 
   static getSize(element: IHTMLElement): Promise<Rect | null> {

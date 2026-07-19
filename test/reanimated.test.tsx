@@ -36,6 +36,7 @@ describe("Reanimated transition adapter", () => {
     expect(native().props.retainCapture).toBe(false);
     expect(native().props.refreshRetainedEnd).toBe(false);
     expect(native().props.concealStart).toBe(true);
+    expect(native().props.concealEnd).toBe(true);
     expect(native().props.moveContent).toBe(0);
     expect(native().props.animatedProps).toEqual({ nodePosition: 0.25 });
     expect(Object.keys(native().props.animatedProps)).toEqual(["nodePosition"]);
@@ -44,6 +45,7 @@ describe("Reanimated transition adapter", () => {
       renderer!.update(
         <ReanimatedSharedElementTransition
           active={false}
+          concealEnd={false}
           concealStart={false}
           moveContent="end"
           progress={progress}
@@ -58,6 +60,7 @@ describe("Reanimated transition adapter", () => {
     expect(native().props.retainCapture).toBe(true);
     expect(native().props.refreshRetainedEnd).toBe(true);
     expect(native().props.concealStart).toBe(false);
+    expect(native().props.concealEnd).toBe(false);
     expect(native().props.moveContent).toBe(1);
     expect(native().props.animatedProps).toEqual({ nodePosition: 0.25 });
 

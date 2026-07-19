@@ -35,7 +35,7 @@ test("MOVE defaults to START pixels and can explicitly render END for reverse mo
   assert.match(transition, /RNSharedElementMoveUsesEndContent\(/);
   assert.match(
     transition,
-    /moveContent == RNSharedElementMoveContentEnd \|\| startContent == nil/,
+    /RNSharedElementEndpointRequiresContent\([\s\S]*moveContent == RNSharedElementMoveContentEnd/,
   );
   assert.match(transition, /moveUsesEndContent \? endContent : startContent/);
   assert.match(
@@ -138,7 +138,7 @@ test("endpoint readiness includes its configured ancestor everywhere it is consu
 
   assert.match(
     transition,
-    /endpoint\.content != nil &&\s*\(ancestor\.node == nil \|\| ancestor\.style != nil\)/,
+    /!\[self endpointRequiresContentAtIndex:endpointIndex\] \|\|\s*endpoint\.content != nil\) &&\s*\(ancestor\.node == nil \|\| ancestor\.style != nil\)/,
   );
   assertEndpointChecks(visibility);
   assertEndpointChecks(lifecycle);

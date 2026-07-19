@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "RNSharedElementTypes.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -9,6 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) int32_t reactTag;
 @property (nonatomic, readonly) int32_t mountGeneration;
 @property (nonatomic, readonly) BOOL isParent;
+@property (nonatomic, readonly) RNSharedElementCaptureMode captureMode;
 @property (nonatomic, readonly) int32_t ancestorSurfaceId;
 @property (nonatomic, readonly) int32_t ancestorTag;
 @property (nonatomic, readonly) int32_t ancestorGeneration;
@@ -17,6 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
                           reactTag:(int32_t)reactTag
                    mountGeneration:(int32_t)mountGeneration
                           isParent:(BOOL)isParent
+                       captureMode:(RNSharedElementCaptureMode)captureMode
                  ancestorSurfaceId:(int32_t)ancestorSurfaceId
                        ancestorTag:(int32_t)ancestorTag
                 ancestorGeneration:(int32_t)ancestorGeneration NS_DESIGNATED_INITIALIZER;

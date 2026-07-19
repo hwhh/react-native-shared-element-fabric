@@ -4,6 +4,7 @@ import { DynamicColorIOS, PlatformColor } from "react-native";
 import {
   nativeAlignType,
   nativeAnimationType,
+  nativeCaptureMode,
   nativeMoveContentType,
   nativeResizeType,
   prepareNode,
@@ -22,6 +23,20 @@ describe("native transition prop contract", () => {
     };
   }
 
+  function hierarchyNode(children: React.ReactNode): SharedElementNode {
+    return {
+      ...nodeWithChildren(children),
+      captureMode: "hierarchy",
+    };
+  }
+
+  function chromeNode(children: React.ReactNode): SharedElementNode {
+    return {
+      ...nodeWithChildren(children),
+      captureMode: "chrome",
+    };
+  }
+
   it("keeps the upstream enum ordinals stable", () => {
     expect(nativeAnimationType).toEqual({
       move: 0,
@@ -32,6 +47,11 @@ describe("native transition prop contract", () => {
     expect(nativeMoveContentType).toEqual({
       start: 0,
       end: 1,
+    });
+    expect(nativeCaptureMode).toEqual({
+      default: 0,
+      hierarchy: 1,
+      chrome: 2,
     });
     expect(nativeResizeType).toEqual({
       auto: 0,
@@ -59,6 +79,7 @@ describe("native transition prop contract", () => {
       surfaceId: 0,
       mountGeneration: 0,
       isParent: false,
+      captureMode: 0,
       nodeStyle: "",
     });
   });
@@ -80,12 +101,46 @@ describe("native transition prop contract", () => {
       surfaceId: 0,
       mountGeneration: 0,
       isParent: true,
+      captureMode: 0,
     });
     expect(JSON.parse(prepared.nodeStyle)).toEqual({
       backgroundColor: expect.any(Number),
       borderBottomRightRadius: 17,
     });
     expect(prepareNode(node, "android").nodeStyle).toBe(prepared.nodeStyle);
+  });
+
+  it("serializes explicit hierarchy capture independently of child style", () => {
+    const emptyHierarchy = prepareNode(hierarchyNode(null), "ios");
+    expect(emptyHierarchy.captureMode).toBe(1);
+    expect(JSON.parse(emptyHierarchy.nodeStyle)).toEqual({});
+
+    const child = React.createElement("View", {
+      style: { borderRadius: 24 },
+    });
+    const styledHierarchy = prepareNode(hierarchyNode(child), "android");
+    expect(styledHierarchy.captureMode).toBe(1);
+    expect(JSON.parse(styledHierarchy.nodeStyle)).toEqual({
+      borderRadius: 24,
+    });
+  });
+
+  it("serializes style-only chrome capture without changing style discovery", () => {
+    const child = React.createElement("View", {
+      style: {
+        backgroundColor: "#123456",
+        borderRadius: 24,
+        shadowOpacity: 0.2,
+      },
+    });
+    const prepared = prepareNode(chromeNode(child), "ios");
+
+    expect(prepared.captureMode).toBe(2);
+    expect(JSON.parse(prepared.nodeStyle)).toEqual({
+      backgroundColor: expect.any(Number),
+      borderRadius: 24,
+      shadowOpacity: 0.2,
+    });
   });
 
   it("serializes only the supported finite style schema", () => {

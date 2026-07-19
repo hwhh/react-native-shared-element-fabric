@@ -1,6 +1,6 @@
 {
   "name": "@hwhh/react-native-shared-element",
-  "version": "0.9.0-rc0-fabric.6",
+  "version": "0.9.0-rc0-fabric.7",
   "description": "Native shared element transition primitives for react-native 💫 (New-Architecture / Fabric fork)",
   "main": "build/index.js",
   "types": "build/index.d.ts",
@@ -64,8 +64,8 @@
     "ios/",
     "RNSharedElement.podspec",
     "android/build.gradle",
-    "android/src/main/",
-    "android/src/newarch/"
+    "android/src/main/**/*",
+    "android/src/newarch/**/*"
   ],
   "devDependencies": {
     "@babel/core": "7.29.7",

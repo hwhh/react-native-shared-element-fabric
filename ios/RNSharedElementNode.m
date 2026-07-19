@@ -11,6 +11,8 @@
 #import "RNSharedElementSnapshotGeometry.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
+#import <stdlib.h>
+#import <string.h>
 
 #define RNSE_MAX_CAPTURE_PIXELS 4194304.0
 
@@ -23,6 +25,7 @@
 @protocol RNSharedElementVisibilityLeasing <NSObject>
 - (void)rnse_acquireVisibilityLease;
 - (void)rnse_releaseVisibilityLease;
+- (CGFloat)rnse_requestedOpacity;
 @end
 
 @interface RNSharedElementNodeRequest ()
@@ -65,8 +68,9 @@
   
   __weak UIView* _sourceView;
   RNSharedElementNodeResolvedSource* _resolvedSource;
-  __weak UIView* _hiddenView;
-  BOOL _hiddenViewWasHidden;
+  __weak UIView* _leasedView;
+  BOOL _leasedViewWasHidden;
+  CGFloat _leasedViewOpacity;
   NSDictionary<NSString*, id>* _styleConfig;
 }
 
@@ -148,6 +152,147 @@ static BOOL RNSharedElementHasOpaqueFill(UIView *view)
   // arbitrary holes and therefore cannot use the opaque dissolve fast path.
   return layer.mask == nil && backgroundColor != nil &&
     CGColorGetAlpha(backgroundColor) >= (1.0f - CGFLOAT_EPSILON);
+}
+
+static CGFloat RNSharedElementCaptureScale(
+  CGRect bounds,
+  CGFloat preferredScale);
+static void RNSharedElementRenderLayerWithoutRootOpacity(
+  CALayer *layer,
+  CGContextRef context);
+
+static BOOL RNSharedElementImageHasHierarchyPixels(
+  UIImage *image,
+  BOOL requiresContentVariation)
+{
+  CGImageRef source = image.CGImage;
+  if (source == nil) return NO;
+
+  enum { sampleSize = 16 };
+  uint8_t pixels[sampleSize * sampleSize * 4] = {0};
+  CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+  CGContextRef context = CGBitmapContextCreate(
+    pixels,
+    sampleSize,
+    sampleSize,
+    8,
+    sampleSize * 4,
+    colorSpace,
+    kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big
+  );
+  CGColorSpaceRelease(colorSpace);
+  if (context == nil) return NO;
+
+  CGContextDrawImage(
+    context,
+    CGRectMake(0, 0, sampleSize, sampleSize),
+    source
+  );
+  CGContextRelease(context);
+  BOOL hasVisiblePixel = NO;
+  BOOL hasReferencePixel = NO;
+  BOOL hasContentVariation = NO;
+  uint8_t reference[4] = {0};
+  for (NSUInteger index = 0; index < sizeof(pixels); index += 4) {
+    if (pixels[index + 3] == 0) continue;
+    hasVisiblePixel = YES;
+    if (!hasReferencePixel) {
+      memcpy(reference, &pixels[index], sizeof(reference));
+      hasReferencePixel = YES;
+      continue;
+    }
+    for (NSUInteger channel = 0; channel < 4; channel++) {
+      int delta = (int)pixels[index + channel] - (int)reference[channel];
+      if (abs(delta) > 2) {
+        hasContentVariation = YES;
+        break;
+      }
+    }
+    if (hasContentVariation) break;
+  }
+  return hasVisiblePixel &&
+    (!requiresContentVariation || hasContentVariation);
+}
+
+static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
+{
+  // UIKit's lightweight render-server replicant is safe for ordinary native
+  // views. Fabric component views with children can return a non-nil but empty
+  // replicant, so never treat that object alone as proof of captured pixels.
+  if (!RNSharedElementIsReactContainer(view)) {
+    UIView *snapshot = [view snapshotViewAfterScreenUpdates:NO];
+    if (snapshot != nil) {
+      snapshot.userInteractionEnabled = NO;
+      return [[RNSharedElementContent alloc]
+        initWithData:snapshot
+        type:RNSharedElementContentTypeSnapshotView
+        insets:UIEdgeInsetsZero
+        includesChrome:YES
+        opaque:RNSharedElementHasOpaqueFill(view)];
+    }
+  }
+
+  // Capture the committed on-screen hierarchy without forcing a new screen
+  // update. The coordinator's foreground/surface barriers place this request
+  // on a later commit, after their visibility leases are already visible.
+  CGRect bounds = view.bounds;
+  UIGraphicsImageRendererFormat *format =
+    [UIGraphicsImageRendererFormat preferredFormat];
+  format.opaque = NO;
+  format.scale = RNSharedElementCaptureScale(bounds, format.scale);
+  __block BOOL complete = NO;
+  UIGraphicsImageRenderer *renderer =
+    [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
+  UIImage *image =
+    [renderer imageWithActions:^(
+      UIGraphicsImageRendererContext * _Nonnull rendererContext
+    ) {
+      (void)rendererContext;
+      complete = [view drawViewHierarchyInRect:bounds afterScreenUpdates:NO];
+    }];
+  BOOL requiresContentVariation =
+    view.subviews.count > 0 || view.layer.sublayers.count > 0;
+  if (!complete || image == nil ||
+      !RNSharedElementImageHasHierarchyPixels(
+        image,
+        requiresContentVariation)) {
+    // Some Fabric hosts cannot replay their presentation hierarchy into a
+    // bitmap. Retain a nonblank model-layer scene instead of timing out the
+    // transition; platform effects that exist only in the render server are
+    // the deliberate fidelity limit of this last-resort path.
+    image = [renderer imageWithActions:^(
+      UIGraphicsImageRendererContext * _Nonnull rendererContext
+    ) {
+      RNSharedElementRenderLayerWithoutRootOpacity(
+        view.layer,
+        rendererContext.CGContext
+      );
+    }];
+  }
+
+  return [[RNSharedElementContent alloc]
+    initWithData:image
+    type:RNSharedElementContentTypeSnapshotImage
+    insets:UIEdgeInsetsZero
+    includesChrome:YES
+    opaque:RNSharedElementHasOpaqueFill(view)];
+}
+
+static RNSharedElementContent *RNSharedElementCaptureChrome(void)
+{
+  // The renderer owns background, border, radius, opacity, and shadow as
+  // interpolated native planes. An empty view satisfies the immutable content
+  // barrier without copying any descendant pixels into those planes.
+  UIView *dummyView = [[UIView alloc] initWithFrame:CGRectZero];
+  dummyView.userInteractionEnabled = NO;
+  dummyView.opaque = NO;
+  dummyView.backgroundColor = UIColor.clearColor;
+  return [[RNSharedElementContent alloc]
+    initWithData:dummyView
+    type:RNSharedElementContentTypeSnapshotView
+    insets:UIEdgeInsetsZero
+    includesChrome:NO
+    opaque:NO];
 }
 
 static BOOL RNSharedElementLayerHasUnrepresentedImageEffects(CALayer *layer)
@@ -276,8 +421,9 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
     _contentRequests = nil;
     _styleRequests = nil;
     _displayLink = nil;
-    _hiddenView = nil;
-    _hiddenViewWasHidden = NO;
+    _leasedView = nil;
+    _leasedViewWasHidden = NO;
+    _leasedViewOpacity = 1.0f;
     _styleConfig = [styleConfig copy];
     _resolvedSource = [RNSharedElementNodeResolvedSource sourceWithView:nil];
     [self updateResolvedSource:YES];
@@ -358,28 +504,38 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
 {
   if (![self isExactSourceAttached]) return;
   UIView* visibilityView = [self visibilityView];
-  if (_hiddenView == visibilityView) return;
+  if (_leasedView == visibilityView) return;
   [self releaseVisibilityLease];
   if (visibilityView == nil) return;
-  _hiddenView = visibilityView;
-  _hiddenViewWasHidden = visibilityView.hidden;
+  _leasedView = visibilityView;
+  _leasedViewWasHidden = visibilityView.hidden;
+  _leasedViewOpacity = visibilityView.layer.opacity;
   if ([visibilityView respondsToSelector:@selector(rnse_acquireVisibilityLease)]) {
     [(id<RNSharedElementVisibilityLeasing>)visibilityView rnse_acquireVisibilityLease];
   } else {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     visibilityView.hidden = YES;
+    visibilityView.layer.opacity = 0.0f;
+    [CATransaction commit];
   }
 }
 
 - (void)releaseVisibilityLease
 {
-  UIView* hiddenView = _hiddenView;
-  if ([hiddenView respondsToSelector:@selector(rnse_releaseVisibilityLease)]) {
-    [(id<RNSharedElementVisibilityLeasing>)hiddenView rnse_releaseVisibilityLease];
-  } else if (hiddenView != nil) {
-    hiddenView.hidden = _hiddenViewWasHidden;
+  UIView* leasedView = _leasedView;
+  if ([leasedView respondsToSelector:@selector(rnse_releaseVisibilityLease)]) {
+    [(id<RNSharedElementVisibilityLeasing>)leasedView rnse_releaseVisibilityLease];
+  } else if (leasedView != nil) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    leasedView.hidden = _leasedViewWasHidden;
+    leasedView.layer.opacity = _leasedViewOpacity;
+    [CATransaction commit];
   }
-  _hiddenView = nil;
-  _hiddenViewWasHidden = NO;
+  _leasedView = nil;
+  _leasedViewWasHidden = NO;
+  _leasedViewOpacity = 1.0f;
 }
 
 + (RNSharedElementNodeResolvedSource*) resolveSource:(UIView*) view
@@ -547,7 +703,48 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
     return [self updateRetryLoop];
   }
   
-  // Obtain snapshot content
+  // Hierarchy and chrome policies are deliberately explicit. Hierarchy owns
+  // every pixel for a fixed scene backdrop; chrome owns none of the descendant
+  // pixels and leaves the surface to the interpolated style planes.
+  if (_nodeKey.captureMode == RNSharedElementCaptureModeHierarchy ||
+      _nodeKey.captureMode == RNSharedElementCaptureModeChrome) {
+    // Snapshot UIView instances have one superview. Produce one immutable
+    // object per pending request so concurrent transitions cannot steal either
+    // a retained hierarchy snapshot or an empty chrome content plane.
+    NSMutableArray<RNSharedElementContent*>* contents =
+      [[NSMutableArray alloc] initWithCapacity:_contentRequests.count];
+    for (NSUInteger index = 0; index < _contentRequests.count; index++) {
+      RNSharedElementContent* capturedContent =
+        _nodeKey.captureMode == RNSharedElementCaptureModeHierarchy
+          ? RNSharedElementCaptureHierarchy(view)
+          : RNSharedElementCaptureChrome();
+      if (capturedContent == nil || capturedContent.data == nil) {
+        return [self updateRetryLoop];
+      }
+      [contents addObject:capturedContent];
+    }
+
+    NSArray<RNSharedElementNodeRequest*>* requests = _contentRequests;
+    _contentRequests = nil;
+    [self updateRetryLoop];
+    [requests enumerateObjectsUsingBlock:^(
+      RNSharedElementNodeRequest *request,
+      NSUInteger index,
+      BOOL *stop
+    ) {
+      (void)stop;
+      id<RNSharedElementDelegate> delegate = request.delegate;
+      if (!request.isCancelled && delegate != nil && request.token != nil) {
+        [delegate
+          didLoadContent:contents[index]
+          node:self
+          request:request];
+      }
+      request.cancelled = YES;
+    }];
+    return;
+  }
+
   RNSharedElementContent* content;
   if ([RNSharedElementContent isKindOfImageView:contentView] &&
       RNSharedElementCanUseRawImage(
@@ -677,6 +874,12 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
   RNSharedElementStyle* style = [[RNSharedElementStyle alloc]
     initWithView:view
     styleConfig:_styleConfig];
+  if ([view respondsToSelector:@selector(rnse_requestedOpacity)]) {
+    style.opacity =
+      [(id<RNSharedElementVisibilityLeasing>)view rnse_requestedOpacity];
+  } else if (view == _leasedView) {
+    style.opacity = _leasedViewOpacity;
+  }
   style.layout = layout;
   if ([RNSharedElementContent isKindOfImageView:contentView]) {
     UIImageView* imageView = [RNSharedElementContent imageViewFromView:contentView];

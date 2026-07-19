@@ -5,8 +5,11 @@ import { RNSharedElementTransitionItem } from "./RNSharedElementTransitionItem.w
 // import { RNSharedElementNode } from "./RNSharedElementNode";
 import { RNSharedElementView } from "./RNSharedElementView.web";
 import { Rect } from "./Rect.web";
+import { endpointRequiresContent } from "../internal/endpointContentPolicy";
 import {
   RNSharedElementAnimation,
+  RNSharedElementCaptureMode,
+  RNSharedElementMoveContent,
   RNSharedElementResize,
   RNSharedElementAlign,
 } from "./types";
@@ -27,9 +30,12 @@ export class RNSharedElementTransition {
     ),
   ];
   public animation: RNSharedElementAnimation = RNSharedElementAnimation.Move;
+  public moveContent: RNSharedElementMoveContent = RNSharedElementMoveContent.Start;
   public resize: RNSharedElementResize = RNSharedElementResize.Auto;
   public align: RNSharedElementAlign = RNSharedElementAlign.Auto;
   public nodePosition: number = 0;
+  public concealStart: boolean = true;
+  public concealEnd: boolean = true;
   public element: IHTMLElement | null = null;
   private layout: Rect = Rect.empty;
   private views: [RNSharedElementView | null, RNSharedElementView | null] = [
@@ -52,7 +58,12 @@ export class RNSharedElementTransition {
         ? RNSharedElementNodeManager.getInstance().acquire(
             node.nodeHandle,
             node.isParent,
-            ancestor.nodeHandle
+            ancestor.nodeHandle,
+            node.captureMode === RNSharedElementCaptureMode.Chrome
+              ? RNSharedElementCaptureMode.Chrome
+              : node.captureMode === RNSharedElementCaptureMode.Hierarchy
+                ? RNSharedElementCaptureMode.Hierarchy
+                : RNSharedElementCaptureMode.Default
           )
         : null;
   }
@@ -64,7 +75,7 @@ export class RNSharedElementTransition {
   }
 
   private requestStylesAndContent() {
-    this.items.forEach((item) => {
+    this.items.forEach((item, index) => {
       if (item.needsStyle) {
         item.needsStyle = false;
         item.node!.requestStyle().then((style) => {
@@ -72,9 +83,13 @@ export class RNSharedElementTransition {
           this.updateLayout();
         });
       }
-      if (item.needsContent) {
+      if (item.needsContent && this.endpointRequiresContent(index)) {
         item.needsContent = false;
         item.node!.requestContent().then((content) => {
+          if (!this.endpointRequiresContent(index)) {
+            item.needsContent = item.node != null && item.content == null;
+            return;
+          }
           item.content = content;
           this.updateLayout();
         });
@@ -82,10 +97,26 @@ export class RNSharedElementTransition {
     });
   }
 
+  private endpointRequiresContent(index: number): boolean {
+    return endpointRequiresContent(
+      this.animation === RNSharedElementAnimation.Move,
+      this.moveContent === RNSharedElementMoveContent.End,
+      this.items[0].node != null,
+      this.items[1].node != null,
+      index === 1
+    );
+  }
+
   private updateNodeVisibility() {
     const { items, animation } = this;
     items.forEach((item) => {
-      let hidden = !!(item.style && item.content);
+      let hidden = !!(
+        item.style &&
+        (!this.endpointRequiresContent(item.name === "end" ? 1 : 0) ||
+          item.content)
+      );
+      if (hidden && item.name === "start" && !this.concealStart) hidden = false;
+      if (hidden && item.name === "end" && !this.concealEnd) hidden = false;
       if (
         hidden &&
         animation === RNSharedElementAnimation.FadeIn &&
@@ -120,6 +151,23 @@ export class RNSharedElementTransition {
     if (!startStyle && !endStyle) return;
     const startContent = items[0].content;
     const endContent = items[1].content;
+    const moveUsesEndContent =
+      animation === RNSharedElementAnimation.Move &&
+      this.endpointRequiresContent(1);
+    const renderStart =
+      (animation === RNSharedElementAnimation.Move && !moveUsesEndContent) ||
+      animation === RNSharedElementAnimation.Fade ||
+      animation === RNSharedElementAnimation.FadeOut;
+    const renderEnd =
+      (animation === RNSharedElementAnimation.Move && moveUsesEndContent) ||
+      animation === RNSharedElementAnimation.Fade ||
+      animation === RNSharedElementAnimation.FadeIn;
+    if (this.views[0]) {
+      this.views[0].element.style.display = renderStart ? "" : "none";
+    }
+    if (this.views[1]) {
+      this.views[1].element.style.display = renderEnd ? "" : "none";
+    }
 
     // Get start layout
     const startLayout = startStyle ? startStyle.layout : Rect.empty;
@@ -177,11 +225,7 @@ export class RNSharedElementTransition {
       // interpolatedClipInsets = endClipInsets;
     }
 
-    if (
-      animation === RNSharedElementAnimation.Move ||
-      animation === RNSharedElementAnimation.Fade ||
-      animation === RNSharedElementAnimation.FadeOut
-    ) {
+    if (renderStart) {
       const startOpacity =
         animation === RNSharedElementAnimation.Move
           ? interpolatedStyle.opacity
@@ -196,11 +240,11 @@ export class RNSharedElementTransition {
         startOpacity
       );
     }
-    if (
-      animation === RNSharedElementAnimation.Fade ||
-      animation === RNSharedElementAnimation.FadeIn
-    ) {
-      const endOpacity = (endStyle ? endStyle.opacity : 1) * nodePosition;
+    if (renderEnd) {
+      const endOpacity =
+        animation === RNSharedElementAnimation.Move
+          ? interpolatedStyle.opacity
+          : (endStyle ? endStyle.opacity : 1) * nodePosition;
       this.updateView(
         1,
         interpolatedLayout,
@@ -229,6 +273,7 @@ export class RNSharedElementTransition {
       this.element!.appendChild(view.element);
       this.views[index] = view;
     }
+    view.element.style.display = "";
 
     // Set resize & align
     view.resize = this.resize;
@@ -246,8 +291,7 @@ export class RNSharedElementTransition {
     // If the content-element does not yet exist, then clone it and add it to the view
     if (!view.contentElement) {
       if (!content || !content.element) return;
-      // @ts-ignore
-      view.contentElement = content.element.cloneNode(true);
+      view.contentElement = content.cloneElement();
     }
     view.contentElement!.style.opacity = String(opacity);
 

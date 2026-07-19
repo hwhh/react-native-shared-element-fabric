@@ -399,7 +399,7 @@ class RNSharedElementNode {
     View view = getResolvedView();
     if (view == null) return false;
     if (mContentRequests == null || mContentRequests.isEmpty()) return true;
-    if (!RNSharedElementContent.isReady(view)) {
+    if (!RNSharedElementContent.isReady(view, mKey.captureMode)) {
       // Image has not yet been fetched, listen for it
       addDraweeControllerListener(view);
       return false;
@@ -409,7 +409,8 @@ class RNSharedElementNode {
     // transitions may share a node identity, but must never share a recyclable capture.
     ArrayList<RNSharedElementContent> captures = new ArrayList<>(mContentRequests.size());
     for (int index = 0; index < mContentRequests.size(); index++) {
-      RNSharedElementContent content = RNSharedElementContent.capture(view, mResolveStyle);
+      RNSharedElementContent content =
+          RNSharedElementContent.capture(view, mResolveStyle, mKey.captureMode);
       if (content == null) {
         for (RNSharedElementContent capture : captures) capture.release();
         return false;

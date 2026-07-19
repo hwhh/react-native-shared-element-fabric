@@ -7,6 +7,7 @@ import {
 import type {
   RNSharedElementAlign,
   RNSharedElementAnimation,
+  RNSharedElementMoveContent,
   RNSharedElementNodeConfig,
   RNSharedElementResize,
 } from "./web/index.web";
@@ -21,7 +22,10 @@ type PropsType = {
     ancestor: RNSharedElementNodeConfig | null;
   };
   nodePosition: number;
+  concealStart: boolean;
+  concealEnd: boolean;
   animation: RNSharedElementAnimation;
+  moveContent: RNSharedElementMoveContent;
   resize: RNSharedElementResize;
   align: RNSharedElementAlign;
   //onMeasure?: (event: SharedElementOnMeasureEvent) => void;
@@ -39,13 +43,25 @@ export class RNSharedElementTransitionView extends React.Component<
   };
 
   static getDerivedStateFromProps(props: PropsType, state: StateType) {
-    const { startNode, endNode, animation, resize, align, nodePosition } =
-      props;
+    const {
+      startNode,
+      endNode,
+      animation,
+      moveContent,
+      resize,
+      align,
+      nodePosition,
+      concealStart,
+      concealEnd,
+    } = props;
     const { transition } = state;
     transition.setNode(false, startNode.node, startNode.ancestor);
     transition.setNode(true, endNode.node, endNode.ancestor);
     transition.nodePosition = nodePosition;
+    transition.concealStart = concealStart;
+    transition.concealEnd = concealEnd;
     transition.animation = animation;
+    transition.moveContent = moveContent;
     transition.resize = resize;
     transition.align = align;
     transition.didSetProps();

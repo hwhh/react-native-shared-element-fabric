@@ -17,14 +17,26 @@ export type IHTMLElement = HTMLElement;
 export type RNSharedElementNodeConfig = {
   nodeHandle: IHTMLElement;
   isParent: boolean;
+  captureMode: number;
   nodeStyle: Readonly<Record<string, unknown>>;
 };
+
+export enum RNSharedElementCaptureMode {
+  Default = 0,
+  Hierarchy = 1,
+  Chrome = 2,
+}
 
 export enum RNSharedElementAnimation {
   Move = 0,
   Fade = 1,
   FadeIn = 2,
   FadeOut = 3,
+}
+
+export enum RNSharedElementMoveContent {
+  Start = 0,
+  End = 1,
 }
 
 export enum RNSharedElementResize {

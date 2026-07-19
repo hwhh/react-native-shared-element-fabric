@@ -5,6 +5,7 @@ import type { ColorValue, ImageStyle, StyleProp } from "react-native";
 import type {
   SharedElementAlign,
   SharedElementAnimation,
+  SharedElementCaptureMode,
   SharedElementMoveContent,
   SharedElementNode,
   SharedElementResize,
@@ -15,6 +16,7 @@ export type PreparedSharedElementNode = Readonly<{
   surfaceId: number;
   mountGeneration: number;
   isParent: boolean;
+  captureMode: number;
   nodeStyle: string;
 }>;
 
@@ -32,6 +34,14 @@ export const nativeMoveContentType: Readonly<
 > = {
   start: 0,
   end: 1,
+};
+
+export const nativeCaptureMode: Readonly<
+  Record<SharedElementCaptureMode, number>
+> = {
+  default: 0,
+  hierarchy: 1,
+  chrome: 2,
 };
 
 export const nativeResizeType: Readonly<Record<SharedElementResize, number>> = {
@@ -110,17 +120,17 @@ function serializedColor(value: unknown): unknown {
 }
 
 function nativeNodeStyle(node: SharedElementNode): Record<string, unknown> {
+  const style: Record<string, unknown> = {};
   const children = React.Children.toArray(
     node.parentInstance?.props.children,
   ).filter(React.isValidElement);
   if (children.length !== 1) {
-    return {};
+    return style;
   }
 
   const child = children[0] as React.ReactElement<StyleSourceProps>;
   const flattened = StyleSheet.flatten(child?.props.style) ?? {};
   const source = flattened as Record<string, unknown>;
-  const style: Record<string, unknown> = {};
 
   for (const key of COLOR_KEYS) {
     const color = serializedColor(source[key]);
@@ -172,6 +182,7 @@ export function prepareNode(
       surfaceId: 0,
       mountGeneration: 0,
       isParent: false,
+      captureMode: nativeCaptureMode.default,
       nodeStyle: "",
     };
   }
@@ -181,6 +192,7 @@ export function prepareNode(
     surfaceId: node.surfaceId ?? 0,
     mountGeneration: node.mountGeneration ?? 0,
     isParent: node.isParent,
+    captureMode: nativeCaptureMode[node.captureMode ?? "default"],
     nodeStyle:
       platform === "android" || platform === "ios"
         ? JSON.stringify(nativeNodeStyle(node))

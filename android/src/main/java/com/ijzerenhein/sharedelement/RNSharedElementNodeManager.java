@@ -29,6 +29,7 @@ final class RNSharedElementNodeManager {
       int mountGeneration,
       @Nullable View view,
       boolean isParent,
+      int captureMode,
       int ancestorSurfaceId,
       int ancestorTag,
       int ancestorGeneration,
@@ -39,6 +40,7 @@ final class RNSharedElementNodeManager {
         reactTag,
         mountGeneration,
         isParent,
+        captureMode,
         ancestorSurfaceId,
         ancestorTag,
         ancestorGeneration);

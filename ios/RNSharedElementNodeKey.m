@@ -6,6 +6,7 @@
                           reactTag:(int32_t)reactTag
                    mountGeneration:(int32_t)mountGeneration
                           isParent:(BOOL)isParent
+                       captureMode:(RNSharedElementCaptureMode)captureMode
                  ancestorSurfaceId:(int32_t)ancestorSurfaceId
                        ancestorTag:(int32_t)ancestorTag
                 ancestorGeneration:(int32_t)ancestorGeneration
@@ -15,6 +16,7 @@
     _reactTag = reactTag;
     _mountGeneration = mountGeneration;
     _isParent = isParent;
+    _captureMode = captureMode;
     _ancestorSurfaceId = ancestorSurfaceId;
     _ancestorTag = ancestorTag;
     _ancestorGeneration = ancestorGeneration;
@@ -38,6 +40,7 @@
     _reactTag == other.reactTag &&
     _mountGeneration == other.mountGeneration &&
     _isParent == other.isParent &&
+    _captureMode == other.captureMode &&
     _ancestorSurfaceId == other.ancestorSurfaceId &&
     _ancestorTag == other.ancestorTag &&
     _ancestorGeneration == other.ancestorGeneration;
@@ -49,6 +52,7 @@
   result = result * 31u + (NSUInteger)(uint32_t)_reactTag;
   result = result * 31u + (NSUInteger)(uint32_t)_mountGeneration;
   result = result * 31u + (_isParent ? 1u : 0u);
+  result = result * 31u + (NSUInteger)_captureMode;
   result = result * 31u + (NSUInteger)(uint32_t)_ancestorSurfaceId;
   result = result * 31u + (NSUInteger)(uint32_t)_ancestorTag;
   result = result * 31u + (NSUInteger)(uint32_t)_ancestorGeneration;

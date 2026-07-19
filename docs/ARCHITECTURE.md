@@ -45,19 +45,57 @@ that path has tag-only identity. New endpoint code should use `SharedElement`.
 
 ## Capture pipeline
 
-Each endpoint produces immutable descriptors before motion begins:
+Each endpoint produces immutable geometry/style descriptors before motion begins:
 
 1. resolve and revalidate the exact mounted source;
 2. capture layout, transforms, visible ancestor intersection, and native style;
-3. select a native image descriptor when intrinsic image geometry is available;
-4. otherwise rasterize the static subtree once;
-5. acquire a reference-counted visibility lease only after usable content and
-   style exist;
-6. publish lifecycle readiness for that exact session and endpoint tuple.
+3. when content is required, select a native image descriptor if intrinsic image
+   geometry is available, otherwise rasterize the static subtree once;
+4. acquire a reference-counted visibility lease only after style and any content
+   required by the animation exist;
+5. publish lifecycle readiness for that exact session and endpoint tuple.
+
+MOVE requires content from exactly one configured endpoint: `moveContent`'s preferred
+endpoint when present, otherwise the sole available endpoint. Its other endpoint is a
+geometry/style descriptor only, becomes ready and concealed as soon as style and ancestor
+geometry are stable, and never starts an image/subtree capture. Fade, fade-in, and fade-out
+retain the full two-endpoint capture contract because their render planes need both pixel
+descriptors.
 
 The frame loop reads only immutable descriptors and reusable geometry objects.
 It does not walk the live hierarchy, decode images, allocate bitmaps, move native
 children, or call back into JavaScript.
+
+A coordinator can mark a fixed-geometry scene endpoint with
+`captureMode="hierarchy"`. iOS retains a lightweight UIKit replicant for
+ordinary native views. Fabric roots skip that unreliable path and capture the
+committed presentation hierarchy once, after the coordinator's foreground and
+surface barriers. An incomplete hierarchy draw falls back to the model layer,
+which remains nonblank but cannot preserve render-server-only effects. Android
+forces one full baked view capture. Every pending consumer owns an independent
+capture. This mode intentionally includes root chrome and is reserved for scene
+backdrops; semantic moving elements continue through the ordinary image/style
+pipeline.
+
+`captureMode="chrome"` is the complementary surface policy. Measurement and
+style capture still resolve the endpoint child, but immutable content is an
+empty per-consumer descriptor: iOS owns a fresh empty snapshot view and Android
+owns bitmap-free content with the endpoint dimensions. The renderer therefore
+draws only its interpolated background, border, radius, opacity, and shadow
+planes. Visibility ownership does not change with capture policy—the
+`SharedElement` host subtree is leased invisible—so a hierarchy backdrop shows
+through the clean source hole while independent semantic endpoints animate
+above it. Capture mode is part of node/cache identity on both native platforms;
+default, hierarchy, and chrome requests for the same mounted host never share
+content. Concurrent chrome requests also receive independent descriptors.
+
+On iOS, a visibility lease preserves both the host's declarative hidden state
+and requested layer opacity. Lease writes run inside disabled Core Animation
+transactions and force both hidden and zero opacity while active. The explicit
+zero opacity is important for nested Fabric hosts: model-layer hierarchy
+captures cannot reliably infer descendant exclusion from `UIView.hidden`
+alone. Style re-capture still reports the pre-lease opacity, including the
+legacy arbitrary-view fallback.
 
 Raster captures preserve native scale up to 4,194,304 ARGB pixels (16 MiB) per
 endpoint, then sample down to that fixed budget. This prevents an oversized
@@ -91,17 +129,19 @@ immutable endpoint descriptor owns the single pixel plane: START by default for 
 compatibility, or END for a reverse flight whose detail pixels were refreshed. The native
 renderer also derives chrome ownership from that same selection. It never infers direction
 from progress deltas, so interrupted and interactive motion cannot change pixels mid-flight.
+Only that selected endpoint is asked to capture pixels; the opposite endpoint contributes
+layout, clipping, ancestor, and style data without paying for a bitmap or hierarchy clone.
 
 The source clone becomes visible as soon as source capture completes and remains
 visible while a late destination is being captured. Native endpoints are hidden
 with leases, not a remembered global boolean, so concurrent ownership restores
 the host's latest requested visibility exactly once.
 
-`concealStart` is a per-transition lease policy only. Its default is true. Setting it
-false leaves the real START endpoint visible while the captured START plane still renders;
-it never changes capture, geometry, readiness, or retained descriptor ownership. This is
-reserved for persistent gesture-owning hosts whose recognizer would be cancelled by native
-concealment.
+`concealStart` and `concealEnd` are independent per-transition lease policies. Both
+default to true. Setting either false leaves that real endpoint visible while its
+captured plane still renders; neither changes capture, geometry, readiness, or retained
+descriptor ownership. This is reserved for persistent gesture-owning or scene-root hosts
+that must remain live beneath independently captured transition planes.
 
 ## Session protocol
 
@@ -126,6 +166,18 @@ unchanged progress value toward zero; no endpoint swap is required. Identity rep
 capture failure, or disabling retention releases the
 dormant capture. Retention lifetime and concurrency limits remain coordinator policy
 rather than a process-wide native cache.
+
+A completed START-owned opening is deliberately not proof that an interactive reverse is
+capture-ready: selected-only MOVE has not captured END pixels. A coordinator that needs an
+instant reverse must first prearm the dormant transition while the detail endpoint remains
+attached. It reactivates the same identity at progress 1 with `moveContent="end"` and
+`refreshRetainedEnd`, waits for every native `ready`, deactivates every plane, waits for
+every `restored`, and only then publishes its return capsule as capture-ready. The policy
+change itself arms an END capture when none exists; the explicit refresh also invalidates
+an older END descriptor when one does exist. A later gesture may reactivate that proven
+capsule with `refreshRetainedEnd=false` and drive progress immediately. Driving progress
+before this barrier is invalid: native correctly withholds the renderer until END is ready,
+which would make the visual appear late at an already-advanced progress value.
 
 Capture failure, endpoint replacement, and bounded deadlines move the session to
 restoration. Events whose session or endpoint tuple no longer matches are

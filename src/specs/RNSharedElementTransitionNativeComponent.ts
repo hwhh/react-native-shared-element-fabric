@@ -23,6 +23,7 @@ import type {
  *  - retainCapture        Bool, opt-in dormant descriptor retention
  *  - refreshRetainedEnd   Bool, opt-in attached END recapture on reactivation
  *  - concealStart         Bool, START endpoint visibility-lease policy
+ *  - concealEnd           Bool, END endpoint visibility-lease policy
  *  - moveContent          Int32 enum selecting START/END pixels for MOVE
  *  - animation/resize/align Int32 enum indices (JS maps the string unions)
  *  - startNode/endNode      nested objects; node AND ancestor ALWAYS present.
@@ -31,6 +32,9 @@ import type {
  *  - nodeStyle              JSON-encoded declarative style fallback. Both
  *                           platforms combine it with the mounted native view;
  *                           codegen cannot type the freeform style bag.
+ *  - captureMode            Int32 endpoint capture policy. The default semantic
+ *                           path is 0; a fixed-geometry hierarchy backdrop is 1;
+ *                           style/chrome without descendant pixels is 2.
  *  - onMeasureNode          DIRECT event (topMeasureNode); node/contentType are
  *                           plain strings (codegen event payloads don't support
  *                           string-literal unions), cast back in JS. style holds
@@ -42,6 +46,7 @@ type NodeConfig = Readonly<{
   surfaceId: Int32;
   mountGeneration: Int32;
   isParent: boolean;
+  captureMode: Int32;
   nodeStyle: string;
 }>;
 
@@ -103,6 +108,7 @@ export interface NativeProps extends ViewProps {
   retainCapture?: WithDefault<boolean, false>;
   refreshRetainedEnd?: WithDefault<boolean, false>;
   concealStart?: WithDefault<boolean, true>;
+  concealEnd?: WithDefault<boolean, true>;
   animation?: WithDefault<Int32, 0>;
   moveContent?: WithDefault<Int32, 0>;
   resize?: WithDefault<Int32, 0>;

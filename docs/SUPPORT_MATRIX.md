@@ -30,6 +30,8 @@ render planes, endpoint visibility, and restoration.
 | All ten alignments including `auto` | Yes | Yes |
 | Image `resizeMode` / intrinsic geometry | Yes | Yes, with snapshot fallback for unsupported drawables |
 | Text and static composite views | Immutable raster capture | Immutable raster capture |
+| Fixed-geometry hierarchy backdrop | UIKit replicant or bounded committed hierarchy raster | Forced immutable full-view capture |
+| Style-only chrome surface | Empty per-consumer content view + interpolated style planes | Bitmap-free content metadata + interpolated style planes |
 | Background, border, radius, opacity, shadow | Interpolated native chrome plane | Interpolated native chrome plane |
 | Scroll/ancestor clipping | Yes | Yes |
 | Measurement and debug events | Yes | Yes |
@@ -41,8 +43,13 @@ Static images, text, and composite/styled React Native views are the content con
 Transparent images use complementary alpha composition; an opaque-photo optimization
 is enabled only when both native image descriptors prove that they are opaque and
 their evaluated pixel planes cover the same region.
-Immutable hierarchy bitmaps are capped at 4,194,304 ARGB pixels (16 MiB per endpoint);
-oversized surfaces are sampled down to that fixed budget before motion begins.
+Immutable raster captures are capped at 4,194,304 ARGB pixels (16 MiB per endpoint);
+oversized surfaces are sampled down to that fixed budget before motion begins. iOS
+retains a lightweight UIKit replicant only for non-React native views. Fabric hierarchy
+backdrops use the bounded raster path; if UIKit cannot replay presentation pixels, the
+nonblank model-layer fallback can omit render-server-only effects such as live blur.
+`captureMode="chrome"` deliberately excludes descendant, image, text, and live-effect
+pixels; it preserves only the style properties represented by the native chrome plane.
 
 Dynamic compositor surfaces—video, maps, GL, `SurfaceView`, and continuously animated
 content—are not borrowed or reparented. A frozen raster may be possible for some

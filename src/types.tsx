@@ -1,5 +1,7 @@
 import type * as React from "react";
 
+export type SharedElementCaptureMode = "default" | "hierarchy" | "chrome";
+
 export type SharedElementParentInstance = Readonly<{
   props: Readonly<{
     children?: React.ReactNode;
@@ -14,6 +16,8 @@ export type SharedElementNode = {
   /** Native host mount identity. Zero denotes the nodeFromRef compatibility path. */
   mountGeneration?: number;
   isParent: boolean;
+  /** Native endpoint capture policy. Defaults to semantic node capture. */
+  captureMode?: SharedElementCaptureMode;
   /** @deprecated Internal compatibility data; native endpoint hosts supersede it. */
   parentInstance?: SharedElementParentInstance;
 };

@@ -1,7 +1,10 @@
 import { RNSharedElementContent } from "./RNSharedElementContent.web";
 import { RNSharedElementStyle } from "./RNSharedElementStyle.web";
 import { Rect } from "./Rect.web";
-import type { IHTMLElement } from "./types";
+import {
+  RNSharedElementCaptureMode,
+  type IHTMLElement,
+} from "./types";
 
 export type RNSharedElementNodeStyleCallback = (
   value: RNSharedElementStyle
@@ -14,6 +17,8 @@ export class RNSharedElementNode {
   public readonly domNode: IHTMLElement;
   public readonly ancestorDomNode: IHTMLElement;
   public readonly isParent: boolean;
+  public readonly captureMode: RNSharedElementCaptureMode;
+  public readonly cacheKey: string;
   private hideRefCount: number = 0;
   private hideOpacity: string | null = null;
   private refCount: number = 1;
@@ -25,11 +30,15 @@ export class RNSharedElementNode {
   constructor(
     domNode: IHTMLElement,
     isParent: boolean,
-    ancestorDomNode: IHTMLElement
+    ancestorDomNode: IHTMLElement,
+    captureMode: RNSharedElementCaptureMode,
+    cacheKey: string
   ) {
     this.domNode = domNode;
     this.isParent = isParent;
     this.ancestorDomNode = ancestorDomNode;
+    this.captureMode = captureMode;
+    this.cacheKey = cacheKey;
   }
 
   addRef() {
@@ -150,10 +159,9 @@ export class RNSharedElementNode {
     if (this.contentCache) return this.contentCache;
 
     return new Promise((resolve) => {
-      if (this.contentCallbacks) return;
       this.contentCallbacks = this.contentCallbacks || [];
       this.contentCallbacks.push(resolve);
-      this.fetchInitialContent();
+      if (this.contentCallbacks.length === 1) this.fetchInitialContent();
       // TODO RETRY IN CASE OF FAILURE?
     });
   }
@@ -170,7 +178,11 @@ export class RNSharedElementNode {
     }
 
     // Create content
-    const content = new RNSharedElementContent(element, size);
+    const content = new RNSharedElementContent(
+      element,
+      size,
+      this.captureMode !== RNSharedElementCaptureMode.Chrome
+    );
 
     // console.debug("Content fetched: ", content);
 

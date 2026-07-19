@@ -19,6 +19,7 @@
 @property (nonatomic, assign) BOOL retainCapture;
 @property (nonatomic, assign) BOOL refreshRetainedEnd;
 @property (nonatomic, assign) BOOL concealStart;
+@property (nonatomic, assign) BOOL concealEnd;
 @property (nonatomic, assign) RNSharedElementAnimation animation;
 @property (nonatomic, assign) RNSharedElementMoveContent moveContent;
 @property (nonatomic, assign) RNSharedElementResize resize;
@@ -37,6 +38,8 @@
 // Called from the Fabric component view's layout/finalize callbacks.
 - (void)setStartNodeConfigured:(BOOL)startConfigured
              endNodeConfigured:(BOOL)endConfigured;
+- (void)setAnimation:(RNSharedElementAnimation)animation
+          moveContent:(RNSharedElementMoveContent)moveContent;
 - (void)hostBoundsDidChange:(CGRect)bounds;
 - (void)hostDidFinalizeProps;
 

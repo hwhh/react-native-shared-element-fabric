@@ -124,8 +124,13 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
   }
 
   @Override
+  public void setConcealEnd(final RNSharedElementTransition view, final boolean concealEnd) {
+    view.setPendingConcealEnd(concealEnd);
+  }
+
+  @Override
   public void setAnimation(final RNSharedElementTransition view, final int animation) {
-    view.setAnimation(RNSharedElementNativeValues.enumValue(
+    view.setPendingAnimation(RNSharedElementNativeValues.enumValue(
         RNSharedElementAnimation.values(),
         animation,
         RNSharedElementAnimation.MOVE));
@@ -133,7 +138,7 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
 
   @Override
   public void setMoveContent(final RNSharedElementTransition view, final int moveContent) {
-    view.setMoveContent(RNSharedElementNativeValues.enumValue(
+    view.setPendingMoveContent(RNSharedElementNativeValues.enumValue(
         RNSharedElementMoveContent.values(),
         moveContent,
         RNSharedElementMoveContent.START));
@@ -188,6 +193,7 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
     }
 
     boolean isParent = nodeMap.hasKey("isParent") && nodeMap.getBoolean("isParent");
+    int captureMode = nodeMap.hasKey("captureMode") ? nodeMap.getInt("captureMode") : 0;
     // Frozen: nodeStyle is a JSON-encoded string under Fabric codegen.
     String nodeStyleJson = nodeMap.hasKey("nodeStyle") ? nodeMap.getString("nodeStyle") : null;
     ReadableMap styleConfig = jsonToReadableMap(nodeStyleJson);
@@ -211,6 +217,7 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
         nodeGeneration,
         nodeView,
         isParent,
+        captureMode,
         ancestorSurfaceId,
         ancestorHandle,
         ancestorGeneration,

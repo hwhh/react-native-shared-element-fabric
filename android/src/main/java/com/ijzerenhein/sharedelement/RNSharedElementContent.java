@@ -48,8 +48,26 @@ final class RNSharedElementContent {
   }
 
   @Nullable
-  static RNSharedElementContent capture(View view, RNSharedElementStyle style) {
-    if (!isReady(view)) return null;
+  static RNSharedElementContent capture(
+          View view,
+          RNSharedElementStyle style,
+          RNSharedElementCaptureMode captureMode) {
+    if (!hasDimensions(view)) return null;
+    if (captureMode == RNSharedElementCaptureMode.CHROME) {
+      // Geometry and metadata remain valid, but the content plane owns no
+      // bitmap. Background, border, radius, opacity, and elevation stay on the
+      // transition's interpolated chrome surface.
+      return new RNSharedElementContent(
+              null,
+              view.getWidth(),
+              view.getHeight(),
+              RNSharedElementContentMetadata.plain(),
+              false);
+    }
+    if (!isReady(view, captureMode)) return null;
+    if (captureMode == RNSharedElementCaptureMode.HIERARCHY) {
+      return captureSnapshot(view, RNSharedElementContentMetadata.leafSnapshot());
+    }
 
     if (view instanceof ReactImageView || view instanceof GenericDraweeView) {
       RNSharedElementContent rawImage = captureRawDrawee((GenericDraweeView) view);
@@ -79,8 +97,11 @@ final class RNSharedElementContent {
     return captureSnapshot(view, RNSharedElementContentMetadata.leafSnapshot());
   }
 
-  static boolean isReady(View view) {
-    if (view == null || view.getWidth() <= 0 || view.getHeight() <= 0) return false;
+  static boolean isReady(
+          View view,
+          RNSharedElementCaptureMode captureMode) {
+    if (!hasDimensions(view)) return false;
+    if (captureMode == RNSharedElementCaptureMode.CHROME) return true;
     if (view instanceof GenericDraweeView) {
       GenericDraweeView draweeView = (GenericDraweeView) view;
       DraweeController controller = draweeView.getController();
@@ -93,6 +114,10 @@ final class RNSharedElementContent {
               && drawable.getIntrinsicHeight() > 0;
     }
     return true;
+  }
+
+  private static boolean hasDimensions(View view) {
+    return view != null && view.getWidth() > 0 && view.getHeight() > 0;
   }
 
   String getContentType() {
