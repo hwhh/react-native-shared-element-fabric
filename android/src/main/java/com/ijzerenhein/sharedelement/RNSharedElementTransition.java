@@ -126,6 +126,8 @@ public class RNSharedElementTransition extends ViewGroup {
           new RNSharedElementGeometry.ContentSpec();
   private final Rect mClipBounds = new Rect();
   private boolean mRequiresClipping = false;
+  private final Rect mAppliedClipBounds = new Rect();
+  private boolean mAppliedRequiresClipping = false;
   private final RNSharedElementSurfaceView mSurfaceView;
   private int mInitialVisibleAncestorIndex = -1;
 
@@ -697,7 +699,16 @@ public class RNSharedElementTransition extends ViewGroup {
             startAlpha,
             endAlpha);
 
-    invalidate();
+    // The surface view invalidates itself (element-sized damage). This host's
+    // own display list only embeds the clip rect drawn in dispatchDraw, so a
+    // host-level invalidate — which re-rasterizes the entire full-screen
+    // hardware layer — is required only when that clip state changes.
+    if (mRequiresClipping != mAppliedRequiresClipping
+            || (mRequiresClipping && !mClipBounds.equals(mAppliedClipBounds))) {
+      mAppliedRequiresClipping = mRequiresClipping;
+      mAppliedClipBounds.set(mClipBounds);
+      invalidate();
+    }
 
     // Fire events
     if ((startStyle != null) && (startContent != null) && !startItem.getHasCalledOnMeasure()) {

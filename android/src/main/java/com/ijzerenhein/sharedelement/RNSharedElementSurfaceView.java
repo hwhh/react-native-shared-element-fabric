@@ -3,7 +3,10 @@ package com.ijzerenhein.sharedelement;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
 import android.os.Build;
 import android.view.View;
@@ -22,6 +25,7 @@ final class RNSharedElementSurfaceView extends ViewGroup {
   private final RectF startContentLayout = new RectF();
   private final RectF endContentLayout = new RectF();
   private final Path contentClipPath = new Path();
+  private final Paint contentMaskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
   private boolean clipsContent;
 
   RNSharedElementSurfaceView(ThemedReactContext context) {
@@ -30,6 +34,8 @@ final class RNSharedElementSurfaceView extends ViewGroup {
     setClipToPadding(false);
     setWillNotDraw(true);
     chromeDrawable = new RNSharedElementDrawable(context);
+    contentMaskPaint.setColor(Color.WHITE);
+    contentMaskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
     startView = new RNSharedElementView(context);
     endView = new RNSharedElementView(context);
     addView(startView);
@@ -129,11 +135,21 @@ final class RNSharedElementSurfaceView extends ViewGroup {
   protected void dispatchDraw(Canvas canvas) {
     chromeDrawable.drawBackground(canvas);
     int saveCount = canvas.save();
-    if (clipsContent) {
+    if (clipsContent && chromeDrawable.hasRoundedCorners()) {
+      // clipPath on a hardware canvas is not anti-aliased: interpolating radii
+      // leave jagged, shimmering corner edges the whole flight that visibly
+      // "clean up" at hand-off. Composite the content planes into an
+      // element-bounded offscreen layer and mask it with an anti-aliased
+      // rounded rect instead. The layer is paid only for clipped content with
+      // rounded corners; rectangular clips stay on the free scissor path.
+      canvas.saveLayer(containerLayout, null);
+      super.dispatchDraw(canvas);
       chromeDrawable.updateClipPath(contentClipPath, containerLayout);
-      canvas.clipPath(contentClipPath);
+      canvas.drawPath(contentClipPath, contentMaskPaint);
+    } else {
+      if (clipsContent) canvas.clipRect(containerLayout);
+      super.dispatchDraw(canvas);
     }
-    super.dispatchDraw(canvas);
     canvas.restoreToCount(saveCount);
     chromeDrawable.drawBorder(canvas);
   }
