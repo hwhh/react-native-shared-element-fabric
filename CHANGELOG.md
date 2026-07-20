@@ -35,8 +35,9 @@ All notable changes to this fork are documented here. This project adheres to
 
 - **Android:** in-flight rounded-corner clipping is now anti-aliased. Clipped
   content with rounded corners composites through an element-bounded layer
-  masked by an anti-aliased rounded rect instead of the hardware canvas's
-  jagged `clipPath`; rectangular clips keep the free scissor path.
+  whose outside-corner regions are punched away by an anti-aliased
+  inverse-fill `DST_OUT` draw, instead of the hardware canvas's jagged
+  `clipPath`; rectangular clips keep the free scissor path.
 
 ## [0.9.0-rc0-fabric.7] - 2026-07-16
 

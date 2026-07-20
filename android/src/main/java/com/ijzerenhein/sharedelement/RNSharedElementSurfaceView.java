@@ -35,7 +35,7 @@ final class RNSharedElementSurfaceView extends ViewGroup {
     setWillNotDraw(true);
     chromeDrawable = new RNSharedElementDrawable(context);
     contentMaskPaint.setColor(Color.WHITE);
-    contentMaskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+    contentMaskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
     startView = new RNSharedElementView(context);
     endView = new RNSharedElementView(context);
     addView(startView);
@@ -139,13 +139,18 @@ final class RNSharedElementSurfaceView extends ViewGroup {
       // clipPath on a hardware canvas is not anti-aliased: interpolating radii
       // leave jagged, shimmering corner edges the whole flight that visibly
       // "clean up" at hand-off. Composite the content planes into an
-      // element-bounded offscreen layer and mask it with an anti-aliased
-      // rounded rect instead. The layer is paid only for clipped content with
-      // rounded corners; rectangular clips stay on the free scissor path.
+      // element-bounded offscreen layer, then punch away everything OUTSIDE
+      // the rounded rect with an anti-aliased inverse-fill DST_OUT draw.
+      // (An interior DST_IN draw cannot mask: geometry draws only composite
+      // pixels their own coverage touches, so the corner notches would never
+      // be cleared.) The layer is paid only for clipped content with rounded
+      // corners; rectangular clips stay on the free scissor path.
       canvas.saveLayer(containerLayout, null);
       super.dispatchDraw(canvas);
       chromeDrawable.updateClipPath(contentClipPath, containerLayout);
+      contentClipPath.setFillType(Path.FillType.INVERSE_WINDING);
       canvas.drawPath(contentClipPath, contentMaskPaint);
+      contentClipPath.setFillType(Path.FillType.WINDING);
     } else {
       if (clipsContent) canvas.clipRect(containerLayout);
       super.dispatchDraw(canvas);

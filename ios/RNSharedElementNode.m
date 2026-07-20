@@ -161,12 +161,15 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
   CALayer *layer,
   CGContextRef context);
 
-static BOOL RNSharedElementImageHasHierarchyPixels(
+static void RNSharedElementAnalyzeHierarchyPixels(
   UIImage *image,
-  BOOL requiresContentVariation)
+  BOOL *outHasVisiblePixel,
+  BOOL *outHasContentVariation)
 {
+  *outHasVisiblePixel = NO;
+  *outHasContentVariation = NO;
   CGImageRef source = image.CGImage;
-  if (source == nil) return NO;
+  if (source == nil) return;
 
   enum { sampleSize = 16 };
   uint8_t pixels[sampleSize * sampleSize * 4] = {0};
@@ -181,7 +184,7 @@ static BOOL RNSharedElementImageHasHierarchyPixels(
     kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big
   );
   CGColorSpaceRelease(colorSpace);
-  if (context == nil) return NO;
+  if (context == nil) return;
 
   CGContextDrawImage(
     context,
@@ -210,8 +213,8 @@ static BOOL RNSharedElementImageHasHierarchyPixels(
     }
     if (hasContentVariation) break;
   }
-  return hasVisiblePixel &&
-    (!requiresContentVariation || hasContentVariation);
+  *outHasVisiblePixel = hasVisiblePixel;
+  *outHasContentVariation = hasContentVariation;
 }
 
 // View classes whose committed hierarchy provably failed to replay through
@@ -272,13 +275,22 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
       (void)rendererContext;
       complete = [view drawViewHierarchyInRect:bounds afterScreenUpdates:NO];
     }];
+    BOOL hasVisiblePixel = NO;
+    BOOL hasContentVariation = NO;
+    if (image != nil) {
+      RNSharedElementAnalyzeHierarchyPixels(
+        image, &hasVisiblePixel, &hasContentVariation);
+    }
     needsModelLayerFallback =
-      !complete || image == nil ||
-      !RNSharedElementImageHasHierarchyPixels(image, requiresContentVariation);
-    // Cache only on pixel evidence: the view had descendants and still drew
-    // flat. A transient !complete (e.g. not yet in a window) must not poison
-    // the class for captures where the hierarchy draw would have worked.
-    if (needsModelLayerFallback && complete && requiresContentVariation) {
+      !complete || image == nil || !hasVisiblePixel ||
+      (requiresContentVariation && !hasContentVariation);
+    // Cache only on the strongest evidence: the draw claimed success yet
+    // produced NO visible pixels for a hierarchy that has descendants — the
+    // Fabric replay-failure signature. A legitimately uniform scene (solid
+    // loading screen: visible but flat) and a transient !complete (not yet in
+    // a window) must not permanently poison a class whose hierarchy draw
+    // normally works.
+    if (complete && requiresContentVariation && !hasVisiblePixel) {
       [RNSharedElementHierarchyDrawBlankClasses() addObject:viewClassName];
     }
   }
@@ -415,12 +427,15 @@ static CGFloat RNSharedElementSnapshotCaptureScale(
   CGFloat pointPixels = MAX(0.0f, bounds.size.width) *
     MAX(0.0f, bounds.size.height);
   if (pointPixels <= 0.0f || baseScale <= 0.0f) return baseScale;
+  // Partial grant, mirroring Android's fitSnapshot: when the full 2x
+  // supersample would exceed the headroom budget, keep as much headroom as
+  // fits instead of dropping to none — mid-size endpoints still land crisper.
   double headroomScale = baseScale * RNSE_CAPTURE_GROWTH_HEADROOM;
   double headroomPixels = pointPixels * headroomScale * headroomScale;
-  if (headroomPixels <= RNSE_CAPTURE_HEADROOM_MAX_PIXELS) {
-    return (CGFloat)headroomScale;
+  if (headroomPixels > RNSE_CAPTURE_HEADROOM_MAX_PIXELS) {
+    headroomScale = sqrt(RNSE_CAPTURE_HEADROOM_MAX_PIXELS / pointPixels);
   }
-  return baseScale;
+  return (CGFloat)MAX(baseScale, headroomScale);
 }
 
 static void RNSharedElementRenderLayerWithoutRootOpacity(
