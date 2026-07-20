@@ -25,6 +25,7 @@ final class RNSharedElementSurfaceView extends ViewGroup {
   private final RectF startContentLayout = new RectF();
   private final RectF endContentLayout = new RectF();
   private final Path contentClipPath = new Path();
+  private final Path contentMaskPath = new Path();
   private final Paint contentMaskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
   private boolean clipsContent;
 
@@ -139,18 +140,20 @@ final class RNSharedElementSurfaceView extends ViewGroup {
       // clipPath on a hardware canvas is not anti-aliased: interpolating radii
       // leave jagged, shimmering corner edges the whole flight that visibly
       // "clean up" at hand-off. Composite the content planes into an
-      // element-bounded offscreen layer, then punch away everything OUTSIDE
-      // the rounded rect with an anti-aliased inverse-fill DST_OUT draw.
-      // (An interior DST_IN draw cannot mask: geometry draws only composite
-      // pixels their own coverage touches, so the corner notches would never
-      // be cleared.) The layer is paid only for clipped content with rounded
-      // corners; rectangular clips stay on the free scissor path.
+      // element-bounded offscreen layer, then punch away the corner notches
+      // with an anti-aliased DST_OUT draw of (bounds − roundRect), computed as
+      // EXPLICIT geometry via Path.op — an interior DST_IN draw cannot mask
+      // (geometry draws only composite pixels their own coverage touches) and
+      // inverse fill types are unreliable on the HWUI path pipeline. The
+      // layer is paid only for clipped content with rounded corners;
+      // rectangular clips stay on the free scissor path.
       canvas.saveLayer(containerLayout, null);
       super.dispatchDraw(canvas);
       chromeDrawable.updateClipPath(contentClipPath, containerLayout);
-      contentClipPath.setFillType(Path.FillType.INVERSE_WINDING);
-      canvas.drawPath(contentClipPath, contentMaskPaint);
-      contentClipPath.setFillType(Path.FillType.WINDING);
+      contentMaskPath.reset();
+      contentMaskPath.addRect(containerLayout, Path.Direction.CW);
+      contentMaskPath.op(contentClipPath, Path.Op.DIFFERENCE);
+      canvas.drawPath(contentMaskPath, contentMaskPaint);
     } else {
       if (clipsContent) canvas.clipRect(containerLayout);
       super.dispatchDraw(canvas);
