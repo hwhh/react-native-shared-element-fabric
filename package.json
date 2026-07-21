@@ -1,6 +1,6 @@
 {
   "name": "@hwhh/react-native-shared-element",
-  "version": "0.9.0-rc0-fabric.7",
+  "version": "0.9.0-rc0-fabric.8",
   "description": "Native shared element transition primitives for react-native 💫 (New-Architecture / Fabric fork)",
   "main": "build/index.js",
   "types": "build/index.d.ts",
