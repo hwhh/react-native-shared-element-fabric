@@ -159,6 +159,14 @@ final class RNSharedElementDrawable extends Drawable {
     updateRoundedPath(path, bounds, 0.0f);
   }
 
+  boolean hasRoundedCorners() {
+    return mStyle != null
+            && (mStyle.borderTopLeftRadius > 0.0f
+                || mStyle.borderTopRightRadius > 0.0f
+                || mStyle.borderBottomRightRadius > 0.0f
+                || mStyle.borderBottomLeftRadius > 0.0f);
+  }
+
   private int applyDrawableAlpha(int color) {
     return Color.argb(
             (Color.alpha(color) * mAlpha) / 255,

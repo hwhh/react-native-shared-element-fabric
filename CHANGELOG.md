@@ -6,6 +6,39 @@ All notable changes to this fork are documented here. This project adheres to
 `0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
+## [Unreleased]
+
+### Changed
+
+- **Android:** the transition host no longer issues a full-screen
+  `invalidate()` on every animation frame. The element-sized surface view
+  produces its own damage, so the full-screen hardware layer re-rasterizes
+  only the moving element instead of the whole screen every frame; the host is
+  invalidated only when its recorded clip state actually changes. This was the
+  largest per-frame GPU cost on Android, multiplied per shared element.
+- **Capture sharpness:** endpoint captures now keep 2x linear growth headroom
+  (bounded by half the absolute pixel budget) so a card growing into a detail
+  hero no longer flies as a blurry magnified raster that snaps sharp at
+  hand-off. iOS snapshot captures supersample small endpoints; Android
+  snapshot re-renders supersample and raw image sources keep decoded detail
+  beyond the rendered size without ever upscaling. Hierarchy/backdrop captures
+  are unchanged (they never magnify).
+- **iOS:** hierarchy/backdrop captures skip the doomed
+  `drawViewHierarchyInRect:` probe (and its blank-detect decode) for view
+  classes that have already proven unable to replay their hierarchy — Fabric
+  container hosts pay the double full-screen rasterization at most once per
+  class instead of on every transition start. Multiple pending requests for
+  the same hierarchy node now share a single raster instead of re-rendering
+  the scene once per request.
+
+### Fixed
+
+- **Android:** in-flight rounded-corner clipping is now anti-aliased. Clipped
+  content with rounded corners composites through an element-bounded layer
+  whose outside-corner regions are punched away by an anti-aliased
+  inverse-fill `DST_OUT` draw, instead of the hardware canvas's jagged
+  `clipPath`; rectangular clips keep the free scissor path.
+
 ## [0.9.0-rc0-fabric.7] - 2026-07-16
 
 ### Added

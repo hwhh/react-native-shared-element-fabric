@@ -66,7 +66,7 @@ final class RNSharedElementContent {
     }
     if (!isReady(view, captureMode)) return null;
     if (captureMode == RNSharedElementCaptureMode.HIERARCHY) {
-      return captureSnapshot(view, RNSharedElementContentMetadata.leafSnapshot());
+      return captureSnapshot(view, RNSharedElementContentMetadata.leafSnapshot(), false);
     }
 
     if (view instanceof ReactImageView || view instanceof GenericDraweeView) {
@@ -197,11 +197,12 @@ final class RNSharedElementContent {
     if (source == null || source.isRecycled()) return null;
     Bitmap ownedBitmap = null;
     try {
-      RNSharedElementBitmapBudget.Size captureSize = RNSharedElementBitmapBudget.fit(
-              source.getWidth(),
-              source.getHeight(),
-              renderedWidth,
-              renderedHeight);
+      RNSharedElementBitmapBudget.Size captureSize =
+              RNSharedElementBitmapBudget.fitWithGrowthHeadroom(
+                      source.getWidth(),
+                      source.getHeight(),
+                      renderedWidth,
+                      renderedHeight);
       // The source owner may recycle or mutate its bitmap. Create exactly one bounded private
       // allocation; no source-sized intermediate is ever materialized.
       ownedBitmap = captureSize.width == source.getWidth()
@@ -252,10 +253,21 @@ final class RNSharedElementContent {
   private static RNSharedElementContent captureSnapshot(
           View view,
           RNSharedElementContentMetadata metadata) {
+    return captureSnapshot(view, metadata, true);
+  }
+
+  @Nullable
+  private static RNSharedElementContent captureSnapshot(
+          View view,
+          RNSharedElementContentMetadata metadata,
+          boolean growthHeadroom) {
     int width = view.getWidth();
     int height = view.getHeight();
-    RNSharedElementBitmapBudget.Size captureSize =
-            RNSharedElementBitmapBudget.fit(width, height, width, height);
+    // Element endpoints get growth headroom (magnified flights land crisp);
+    // hierarchy/backdrop captures never magnify and stay 1:1.
+    RNSharedElementBitmapBudget.Size captureSize = growthHeadroom
+            ? RNSharedElementBitmapBudget.fitSnapshot(width, height)
+            : RNSharedElementBitmapBudget.fit(width, height, width, height);
     Bitmap bitmap = createBitmap(captureSize.width, captureSize.height);
     if (bitmap == null) return null;
     try {
@@ -291,7 +303,7 @@ final class RNSharedElementContent {
     }
 
     RNSharedElementBitmapBudget.Size captureSize =
-            RNSharedElementBitmapBudget.fit(width, height, width, height);
+            RNSharedElementBitmapBudget.fitSnapshot(width, height);
     Bitmap bitmap = createBitmap(captureSize.width, captureSize.height);
     if (bitmap == null) return null;
     try {

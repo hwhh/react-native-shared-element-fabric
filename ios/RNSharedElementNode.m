@@ -161,12 +161,15 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
   CALayer *layer,
   CGContextRef context);
 
-static BOOL RNSharedElementImageHasHierarchyPixels(
+static void RNSharedElementAnalyzeHierarchyPixels(
   UIImage *image,
-  BOOL requiresContentVariation)
+  BOOL *outHasVisiblePixel,
+  BOOL *outHasContentVariation)
 {
+  *outHasVisiblePixel = NO;
+  *outHasContentVariation = NO;
   CGImageRef source = image.CGImage;
-  if (source == nil) return NO;
+  if (source == nil) return;
 
   enum { sampleSize = 16 };
   uint8_t pixels[sampleSize * sampleSize * 4] = {0};
@@ -181,7 +184,7 @@ static BOOL RNSharedElementImageHasHierarchyPixels(
     kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big
   );
   CGColorSpaceRelease(colorSpace);
-  if (context == nil) return NO;
+  if (context == nil) return;
 
   CGContextDrawImage(
     context,
@@ -210,8 +213,24 @@ static BOOL RNSharedElementImageHasHierarchyPixels(
     }
     if (hasContentVariation) break;
   }
-  return hasVisiblePixel &&
-    (!requiresContentVariation || hasContentVariation);
+  *outHasVisiblePixel = hasVisiblePixel;
+  *outHasContentVariation = hasContentVariation;
+}
+
+// View classes whose committed hierarchy provably failed to replay through
+// drawViewHierarchyInRect: (had descendants, drew flat). Fabric container
+// hosts land here on their first capture; every later capture of the same
+// class then skips both the doomed hierarchy draw and its blank-detect
+// downsample — for full-screen backdrops that halves a multi-frame,
+// main-thread raster hitch at transition start. Main-thread only.
+static NSMutableSet<NSString *> *RNSharedElementHierarchyDrawBlankClasses(void)
+{
+  static NSMutableSet<NSString *> *classes;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    classes = [[NSMutableSet alloc] init];
+  });
+  return classes;
 }
 
 static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
@@ -240,22 +259,42 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
     [UIGraphicsImageRendererFormat preferredFormat];
   format.opaque = NO;
   format.scale = RNSharedElementCaptureScale(bounds, format.scale);
-  __block BOOL complete = NO;
   UIGraphicsImageRenderer *renderer =
     [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
-  UIImage *image =
-    [renderer imageWithActions:^(
+  NSString *viewClassName = NSStringFromClass(view.class);
+  BOOL requiresContentVariation =
+    view.subviews.count > 0 || view.layer.sublayers.count > 0;
+  UIImage *image = nil;
+  BOOL needsModelLayerFallback = YES;
+  if (![RNSharedElementHierarchyDrawBlankClasses()
+        containsObject:viewClassName]) {
+    __block BOOL complete = NO;
+    image = [renderer imageWithActions:^(
       UIGraphicsImageRendererContext * _Nonnull rendererContext
     ) {
       (void)rendererContext;
       complete = [view drawViewHierarchyInRect:bounds afterScreenUpdates:NO];
     }];
-  BOOL requiresContentVariation =
-    view.subviews.count > 0 || view.layer.sublayers.count > 0;
-  if (!complete || image == nil ||
-      !RNSharedElementImageHasHierarchyPixels(
-        image,
-        requiresContentVariation)) {
+    BOOL hasVisiblePixel = NO;
+    BOOL hasContentVariation = NO;
+    if (image != nil) {
+      RNSharedElementAnalyzeHierarchyPixels(
+        image, &hasVisiblePixel, &hasContentVariation);
+    }
+    needsModelLayerFallback =
+      !complete || image == nil || !hasVisiblePixel ||
+      (requiresContentVariation && !hasContentVariation);
+    // Cache only on the strongest evidence: the draw claimed success yet
+    // produced NO visible pixels for a hierarchy that has descendants — the
+    // Fabric replay-failure signature. A legitimately uniform scene (solid
+    // loading screen: visible but flat) and a transient !complete (not yet in
+    // a window) must not permanently poison a class whose hierarchy draw
+    // normally works.
+    if (complete && requiresContentVariation && !hasVisiblePixel) {
+      [RNSharedElementHierarchyDrawBlankClasses() addObject:viewClassName];
+    }
+  }
+  if (needsModelLayerFallback) {
     // Some Fabric hosts cannot replay their presentation hierarchy into a
     // bitmap. Retain a nonblank model-layer scene instead of timing out the
     // transition; platform effects that exist only in the render server are
@@ -368,6 +407,35 @@ static CGFloat RNSharedElementCaptureScale(CGRect bounds, CGFloat preferredScale
   double preferredPixels = pointPixels * preferredScale * preferredScale;
   if (preferredPixels <= RNSE_MAX_CAPTURE_PIXELS) return preferredScale;
   return (CGFloat)sqrt(RNSE_MAX_CAPTURE_PIXELS / pointPixels);
+}
+
+// Snapshot endpoints are frequently magnified in flight (a list card growing
+// into a detail hero). At native scale that start-sized raster is upscaled the
+// whole flight and the clone flies visibly soft, snapping sharp only at
+// hand-off. Supersample small endpoints so a ~2x growth still lands crisp;
+// large endpoints keep native scale, and the absolute budget clamp above is
+// always respected. Hierarchy/backdrop captures never magnify and must not
+// pay for headroom, so they keep RNSharedElementCaptureScale.
+#define RNSE_CAPTURE_GROWTH_HEADROOM 2.0
+#define RNSE_CAPTURE_HEADROOM_MAX_PIXELS (RNSE_MAX_CAPTURE_PIXELS / 2.0)
+
+static CGFloat RNSharedElementSnapshotCaptureScale(
+  CGRect bounds,
+  CGFloat preferredScale)
+{
+  CGFloat baseScale = RNSharedElementCaptureScale(bounds, preferredScale);
+  CGFloat pointPixels = MAX(0.0f, bounds.size.width) *
+    MAX(0.0f, bounds.size.height);
+  if (pointPixels <= 0.0f || baseScale <= 0.0f) return baseScale;
+  // Partial grant, mirroring Android's fitSnapshot: when the full 2x
+  // supersample would exceed the headroom budget, keep as much headroom as
+  // fits instead of dropping to none — mid-size endpoints still land crisper.
+  double headroomScale = baseScale * RNSE_CAPTURE_GROWTH_HEADROOM;
+  double headroomPixels = pointPixels * headroomScale * headroomScale;
+  if (headroomPixels > RNSE_CAPTURE_HEADROOM_MAX_PIXELS) {
+    headroomScale = sqrt(RNSE_CAPTURE_HEADROOM_MAX_PIXELS / pointPixels);
+  }
+  return (CGFloat)MAX(baseScale, headroomScale);
 }
 
 static void RNSharedElementRenderLayerWithoutRootOpacity(
@@ -708,16 +776,33 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
   // pixels and leaves the surface to the interpolated style planes.
   if (_nodeKey.captureMode == RNSharedElementCaptureModeHierarchy ||
       _nodeKey.captureMode == RNSharedElementCaptureModeChrome) {
-    // Snapshot UIView instances have one superview. Produce one immutable
-    // object per pending request so concurrent transitions cannot steal either
-    // a retained hierarchy snapshot or an empty chrome content plane.
+    // Snapshot UIView instances have one superview, so every pending request
+    // needs its own content object — but a rasterized UIImage is immutable and
+    // shareable. Rasterize the scene at most once per pass and re-wrap the
+    // image per request; only replicant SnapshotView captures (and chrome
+    // planes) are produced fresh each time.
     NSMutableArray<RNSharedElementContent*>* contents =
       [[NSMutableArray alloc] initWithCapacity:_contentRequests.count];
+    RNSharedElementContent* sharedImageContent = nil;
     for (NSUInteger index = 0; index < _contentRequests.count; index++) {
-      RNSharedElementContent* capturedContent =
-        _nodeKey.captureMode == RNSharedElementCaptureModeHierarchy
-          ? RNSharedElementCaptureHierarchy(view)
-          : RNSharedElementCaptureChrome();
+      RNSharedElementContent* capturedContent;
+      if (sharedImageContent != nil) {
+        capturedContent = [[RNSharedElementContent alloc]
+          initWithData:sharedImageContent.data
+          type:RNSharedElementContentTypeSnapshotImage
+          insets:sharedImageContent.insets
+          includesChrome:sharedImageContent.includesChrome
+          opaque:sharedImageContent.opaque];
+      } else {
+        capturedContent =
+          _nodeKey.captureMode == RNSharedElementCaptureModeHierarchy
+            ? RNSharedElementCaptureHierarchy(view)
+            : RNSharedElementCaptureChrome();
+        if (capturedContent != nil &&
+            capturedContent.type == RNSharedElementContentTypeSnapshotImage) {
+          sharedImageContent = capturedContent;
+        }
+      }
       if (capturedContent == nil || capturedContent.data == nil) {
         return [self updateRetryLoop];
       }
@@ -793,7 +878,8 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
     // Four million ARGB pixels is a 16 MiB immutable endpoint. Preserve native
     // scale for normal phone surfaces, but bound oversized tablets/custom views
     // instead of allowing one capture to allocate unbounded bitmap memory.
-    format.scale = RNSharedElementCaptureScale(bounds, format.scale);
+    // Small endpoints get growth headroom so magnified flights stay crisp.
+    format.scale = RNSharedElementSnapshotCaptureScale(bounds, format.scale);
     UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
     UIImage* image = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull rendererContext) {
       if (capturesChildLayers) {
