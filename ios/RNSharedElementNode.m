@@ -233,6 +233,38 @@ static NSMutableSet<NSString *> *RNSharedElementHierarchyDrawBlankClasses(void)
   return classes;
 }
 
+/**
+ * The interior of a drawn hierarchy image, past the root's own chrome. Root
+ * background, border ring, and corner anti-aliasing all survive a hierarchy
+ * draw whose DESCENDANTS silently failed to replay, so only pixels inside
+ * this region can prove that child content was actually captured. Returns nil
+ * when the interior is too small to judge (then the whole-image analysis is
+ * the only available evidence).
+ */
+static UIImage *RNSharedElementHierarchyInteriorCrop(UIImage *image, UIView *view)
+{
+  CALayer *layer = view.layer;
+  CGFloat inset = MAX(layer.borderWidth, layer.cornerRadius) + 1.0f;
+  CGRect bounds = view.bounds;
+  CGRect interior = CGRectInset(bounds, inset, inset);
+  if (interior.size.width < 8.0f || interior.size.height < 8.0f) return nil;
+  CGImageRef source = image.CGImage;
+  if (source == nil) return nil;
+  CGFloat scaleX = (CGFloat)CGImageGetWidth(source) / MAX(bounds.size.width, 1.0f);
+  CGFloat scaleY = (CGFloat)CGImageGetHeight(source) / MAX(bounds.size.height, 1.0f);
+  CGRect pixelRect = CGRectMake(
+    (interior.origin.x - bounds.origin.x) * scaleX,
+    (interior.origin.y - bounds.origin.y) * scaleY,
+    interior.size.width * scaleX,
+    interior.size.height * scaleY
+  );
+  CGImageRef crop = CGImageCreateWithImageInRect(source, pixelRect);
+  if (crop == nil) return nil;
+  UIImage *result = [UIImage imageWithCGImage:crop];
+  CGImageRelease(crop);
+  return result;
+}
+
 static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
 {
   // UIKit's lightweight render-server replicant is safe for ordinary native
@@ -280,6 +312,23 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
     if (image != nil) {
       RNSharedElementAnalyzeHierarchyPixels(
         image, &hasVisiblePixel, &hasContentVariation);
+    }
+    // A flat Fabric replay of a chromed container (background + border +
+    // rounded corners, children missing) still passes the whole-image checks:
+    // the chrome is visible and its ring-vs-fill delta reads as variation.
+    // Re-judge variation on the interior, where only descendant pixels can
+    // appear. A genuinely uniform interior falls back to the model-layer walk,
+    // which draws the identical result when the hierarchy draw was fine.
+    if (hasVisiblePixel && hasContentVariation && requiresContentVariation &&
+        image != nil) {
+      UIImage *interior = RNSharedElementHierarchyInteriorCrop(image, view);
+      if (interior != nil) {
+        BOOL interiorVisible = NO;
+        BOOL interiorVariation = NO;
+        RNSharedElementAnalyzeHierarchyPixels(
+          interior, &interiorVisible, &interiorVariation);
+        if (!interiorVariation) hasContentVariation = NO;
+      }
     }
     needsModelLayerFallback =
       !complete || image == nil || !hasVisiblePixel ||
@@ -873,6 +922,17 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
     // its chrome is already baked into the bitmap.
     CALayer* layer = view.layer;
     BOOL capturesChildLayers = RNSharedElementCanCaptureChildLayers(view);
+    if (!capturesChildLayers && RNSharedElementIsReactContainer(view) &&
+        (view.subviews.count > 0 || layer.sublayers.count > 0)) {
+      // A Fabric container that cannot separate its child layers may also not
+      // replay them through renderInContext: the committed model tree under it
+      // can be missing descendant content entirely (observed: a chromed card
+      // whose capture came back as bare background + border). The guarded
+      // hierarchy draw renders what is actually on screen, detects a flat
+      // draw via the interior-variation check, and itself falls back to the
+      // model-layer walk — so the worst case is exactly this branch's output.
+      content = RNSharedElementCaptureHierarchy(view);
+    } else {
     UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
     format.opaque = NO;
     // Four million ARGB pixels is a 16 MiB immutable endpoint. Preserve native
@@ -902,8 +962,9 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
       insets:UIEdgeInsetsZero
       includesChrome:!capturesChildLayers
       opaque:!capturesChildLayers && RNSharedElementHasOpaqueFill(view)];
+    }
   }
-  
+
   // If the content could not be obtained, then try again later
   if (content == nil || content.data == nil) {
     return [self updateRetryLoop];
