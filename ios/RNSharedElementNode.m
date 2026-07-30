@@ -392,8 +392,7 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
     // rounded corners, children missing) still passes the whole-image checks:
     // the chrome is visible and its ring-vs-fill delta reads as variation.
     // Re-judge variation on the interior, where only descendant pixels can
-    // appear. A genuinely uniform interior falls back to the model-layer walk,
-    // which draws the identical result when the hierarchy draw was fine.
+    // appear.
     if (hasVisiblePixel && hasContentVariation && requiresContentVariation &&
         image != nil) {
       UIImage *interior = RNSharedElementHierarchyInteriorCrop(image, view);
@@ -402,7 +401,35 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
         BOOL interiorVariation = NO;
         RNSharedElementAnalyzeHierarchyPixels(
           interior, &interiorVisible, &interiorVariation);
-        if (!interiorVariation) hasContentVariation = NO;
+        // An interior with no DETECTED variation is ambiguous: it's either a
+        // genuine flat Fabric replay (children missing) or a successful draw
+        // whose real content is low-contrast, under the sampler's per-channel
+        // delta threshold. Discarding every such successful draw for the
+        // lossy model-layer walk loses real (if subtle) content. Render the
+        // model-layer candidate and compare interiors; only defer to it when
+        // it demonstrably shows MORE — content the hierarchy draw's interior
+        // does not. A tie (the fallback is no better) keeps the hierarchy
+        // draw, which alone captures render-server-only effects the
+        // model-layer walk cannot reproduce.
+        if (!interiorVariation) {
+          UIImage *fallbackCandidate = [renderer imageWithActions:^(
+            UIGraphicsImageRendererContext * _Nonnull rendererContext
+          ) {
+            RNSharedElementRenderLayerWithoutRootOpacity(
+              view.layer, rendererContext.CGContext);
+          }];
+          UIImage *fallbackInterior = fallbackCandidate != nil
+            ? RNSharedElementHierarchyInteriorCrop(fallbackCandidate, view)
+            : nil;
+          BOOL fallbackInteriorVariation = NO;
+          if (fallbackInterior != nil) {
+            BOOL fallbackInteriorVisible = NO;
+            RNSharedElementAnalyzeHierarchyPixels(
+              fallbackInterior, &fallbackInteriorVisible,
+              &fallbackInteriorVariation);
+          }
+          if (fallbackInteriorVariation) hasContentVariation = NO;
+        }
       }
     }
     needsModelLayerFallback =
