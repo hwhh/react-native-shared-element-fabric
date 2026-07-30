@@ -99,6 +99,14 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
   }
 
   @Override
+  public void setHubId(final RNSharedElementTransition view, @Nullable final String hubId) {
+    // Single-clock progress fan-out (RNSharedElementProgressHub) is not
+    // implemented on Android yet; the JS adapter keeps per-plane progress on
+    // this platform. This override exists so the regenerated
+    // RNSharedElementTransitionManagerInterface stays fully implemented.
+  }
+
+  @Override
   public void setTransitionId(final RNSharedElementTransition view, final int transitionId) {
     view.setPendingTransitionId(transitionId);
   }

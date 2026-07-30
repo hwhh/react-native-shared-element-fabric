@@ -103,6 +103,13 @@ export interface NativeProps extends ViewProps {
   // Animated-driven per frame (0..1). Optional primitive props carry explicit
   // codegen defaults so both generated platforms share one wire contract.
   nodePosition?: WithDefault<Float, 0>;
+  // Single-clock fan-out: when non-empty, this view registers with the
+  // same-window RNSharedElementProgressHub carrying the same hubId and takes
+  // its per-frame nodePosition from that hub NATIVELY. The nodePosition prop
+  // above is then ignored while the hub drives (send it static). Native reads
+  // this prop defensively so binaries built against older codegen artifacts
+  // simply keep the per-plane path.
+  hubId?: WithDefault<string, "">;
   transitionId?: WithDefault<Int32, 0>;
   active?: WithDefault<boolean, true>;
   retainCapture?: WithDefault<boolean, false>;

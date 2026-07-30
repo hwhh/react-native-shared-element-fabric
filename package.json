@@ -111,7 +111,8 @@
     "ios": {
       "componentProvider": {
         "RNSharedElementHost": "RNSharedElementHostComponentView",
-        "RNSharedElementTransition": "RNSharedElementTransitionComponentView"
+        "RNSharedElementTransition": "RNSharedElementTransitionComponentView",
+        "RNSharedElementProgressHub": "RNSharedElementProgressHubComponentView"
       }
     }
   }

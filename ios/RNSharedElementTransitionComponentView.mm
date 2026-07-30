@@ -13,6 +13,8 @@
 #import "RNSharedElementTransitionComponentView.h"
 
 #include <string>
+#include <type_traits>
+#include <utility>
 
 #import <react/renderer/components/RNSharedElementSpec/ComponentDescriptors.h>
 #import <react/renderer/components/RNSharedElementSpec/EventEmitters.h>
@@ -48,6 +50,30 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
   return [value isKindOfClass:[NSDictionary class]] ? value : nil;
 }
 
+/**
+ * Compile-time detection of the hubId field on the generated props class.
+ * Consumers regenerate codegen artifacts at pod install; against PRE-hub
+ * artifacts (no hubId member) the primary template is selected, hub mode is
+ * dormant, and the per-plane nodePosition path behaves exactly as before.
+ */
+template <typename T, typename = void>
+struct RNSEHubIdAccessor {
+  static const std::string* get(const T&) { return nullptr; }
+};
+template <typename T>
+struct RNSEHubIdAccessor<T, std::void_t<decltype(std::declval<T>().hubId)>> {
+  static const std::string* get(const T& props) { return &props.hubId; }
+};
+
+static const std::string& RNSEHubIdFromProps(
+  const RNSharedElementTransitionProps& props)
+{
+  static const std::string empty;
+  const std::string* hubId =
+    RNSEHubIdAccessor<RNSharedElementTransitionProps>::get(props);
+  return hubId != nullptr ? *hubId : empty;
+}
+
 @interface RNSharedElementTransitionComponentView () <RCTRNSharedElementTransitionViewProtocol>
 - (nullable UIView*)rnse_findViewWithTag:(NSInteger)tag inView:(nullable UIView*)view;
 - (void)rnse_emitLifecyclePhase:(NSString*)phase reason:(NSString*)reason;
@@ -69,6 +95,12 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
   int _appliedAncestorHandle[4];
   int _appliedAncestorMountGeneration[4];
   std::string _appliedNodeStyle[4];
+
+  // Single-clock fan-out membership. While joined, the hub owns the engine's
+  // nodePosition and the (static) nodePosition prop is deliberately ignored.
+  std::string _appliedHubId;
+  NSString* _hubIdString;
+  BOOL _hubJoined;
 }
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
@@ -133,11 +165,19 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
   // contentView fills the component-view bounds; the engine then re-frames
   // itself to the overlay superview inside -updateStyle.
   self.contentView = _transition;
+
+  // A rebuilt engine re-joins its previously applied hub (registration is
+  // per-engine, and teardown always leaves).
+  [self rnse_joinHubIfNeeded];
 }
 
 - (void)rnse_teardownTransition
 {
   if (_transition == nil) return;
+  // The hub tables hold the ENGINE (weakly); explicitly leave before the
+  // engine is discarded so a recycled component view can never receive
+  // hub ticks for a session it no longer renders.
+  [self rnse_leaveHub];
   _transition.onMeasureNode = nil;
   _transition.onLifecycle = nil;
   _transition.active = NO;
@@ -203,6 +243,38 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
   [self rnse_applyProps:currentProps];
 }
 
+- (void)rnse_joinHubIfNeeded
+{
+  if (_hubJoined || _hubIdString == nil || _transition == nil || _registry == nil) return;
+  [_registry registerTransition:_transition forHubId:_hubIdString];
+  _hubJoined = YES;
+}
+
+- (void)rnse_leaveHub
+{
+  if (!_hubJoined) return;
+  if (_hubIdString != nil && _transition != nil && _registry != nil) {
+    [_registry unregisterTransition:_transition forHubId:_hubIdString];
+  }
+  _hubJoined = NO;
+}
+
+- (void)rnse_applyHubId:(const std::string&)hubId
+{
+  if (hubId == _appliedHubId) {
+    // Same group; (re-)join covers a rebuilt engine or a later-arriving
+    // registry after transient window detachment.
+    [self rnse_joinHubIfNeeded];
+    return;
+  }
+  [self rnse_leaveHub];
+  _appliedHubId = hubId;
+  _hubIdString = hubId.empty()
+    ? nil
+    : [NSString stringWithUTF8String:hubId.c_str()];
+  [self rnse_joinHubIfNeeded];
+}
+
 - (void)rnse_applyProps:(const RNSharedElementTransitionProps&)newProps
 {
   if (_transition == nil) return;
@@ -221,7 +293,13 @@ static NSDictionary<NSString*, id>* RNSEStyleConfigFromJSON(
   if (shouldDeactivate) _transition.active = NO;
   _transition.transitionId = (NSInteger)newProps.transitionId;
 
-  _transition.nodePosition = (CGFloat)newProps.nodePosition;
+  [self rnse_applyHubId:RNSEHubIdFromProps(newProps)];
+  // While a hub drives this engine, the (static) nodePosition prop must not
+  // clobber hub-published positions — full prop applications can run
+  // mid-flight (finalizeUpdates, window moves, unrelated prop changes).
+  if (!_hubJoined) {
+    _transition.nodePosition = (CGFloat)newProps.nodePosition;
+  }
   [_transition setAnimation:(RNSharedElementAnimation)newProps.animation
                 moveContent:(RNSharedElementMoveContent)newProps.moveContent];
   _transition.resize = (RNSharedElementResize)newProps.resize;
@@ -309,6 +387,7 @@ static bool RNSEOnlyNodePositionChanged(
     a.refreshRetainedEnd == b.refreshRetainedEnd &&
     a.concealStart == b.concealStart &&
     a.concealEnd == b.concealEnd &&
+    RNSEHubIdFromProps(a) == RNSEHubIdFromProps(b) &&
     RNSEEndpointPropsEqual(a.startNode, b.startNode) &&
     RNSEEndpointPropsEqual(a.endNode, b.endNode);
 }
@@ -322,7 +401,10 @@ static bool RNSEOnlyNodePositionChanged(
     if (RNSEOnlyNodePositionChanged(newProps, previous)) {
       // ~60 objc setter calls + string/struct compares skipped per plane per
       // frame on the main thread, for the common animated-progress commit.
-      _transition.nodePosition = (CGFloat)newProps.nodePosition;
+      // In hub mode the hub owns the engine's position; skip the write.
+      if (!_hubJoined) {
+        _transition.nodePosition = (CGFloat)newProps.nodePosition;
+      }
       [super updateProps:props oldProps:oldProps];
       return;
     }
@@ -440,6 +522,8 @@ ancestorMountGeneration:(int)ancestorMountGeneration
 {
   [self rnse_teardownTransition];
   _registry = nil;
+  _appliedHubId.clear();
+  _hubIdString = nil;
   [super prepareForRecycle];
 }
 
@@ -447,6 +531,8 @@ ancestorMountGeneration:(int)ancestorMountGeneration
 {
   [self rnse_teardownTransition];
   _registry = nil;
+  _appliedHubId.clear();
+  _hubIdString = nil;
   [super invalidate];
 }
 

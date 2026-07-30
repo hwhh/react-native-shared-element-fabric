@@ -16,12 +16,14 @@ try {
     "src/specs/RNSharedElementHostNativeComponent.ts",
     "src/specs/NativeRNSharedElementTransitionModule.ts",
     "src/specs/RNSharedElementTransitionNativeComponent.ts",
+    "src/specs/RNSharedElementProgressHubNativeComponent.ts",
   ]);
 
   const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
   const nativeModule = schema.modules?.NativeRNSharedElementTransitionModule;
   const component = schema.modules?.RNSharedElementTransition;
   const host = schema.modules?.RNSharedElementHost;
+  const progressHub = schema.modules?.RNSharedElementProgressHub;
 
   if (nativeModule?.moduleName !== "RNSharedElementTransitionModule") {
     throw new Error("The configuration TurboModule is missing from codegen output");
@@ -31,6 +33,14 @@ try {
   }
   if (!host?.components?.RNSharedElementHost) {
     throw new Error("The RNSharedElementHost component is missing from codegen output");
+  }
+  if (!progressHub?.components?.RNSharedElementProgressHub) {
+    throw new Error("The RNSharedElementProgressHub component is missing from codegen output");
+  }
+  const transitionProps =
+    component.components.RNSharedElementTransition.props ?? [];
+  if (!transitionProps.some((prop) => prop.name === "hubId")) {
+    throw new Error("The RNSharedElementTransition hubId prop is missing from codegen output");
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true });
