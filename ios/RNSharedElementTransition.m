@@ -93,8 +93,44 @@ static BOOL RNSharedElementMoveUsesEndContent(
     );
 }
 
+// Endpoint geometry resolved into overlay coordinates. Every field depends
+// only on flight-constant inputs: the four captured item styles/contents, the
+// superview bounds, and the session's visible-ancestor pick. Progress ticks
+// only interpolate between these values; they never recompute them.
+typedef struct {
+  // Safety-net cache key, checked on every tick. The style/content fields are
+  // compared as raw pointers: endpoint styles and contents are immutable value
+  // holders that are REPLACED (never mutated in place) whenever a capture
+  // refreshes. Explicit invalidation (didLoadStyle, didLoadContent, setNode,
+  // session/config changes, host bounds changes) remains the primary
+  // mechanism; this pointer key additionally catches any missed path except an
+  // exact same-address realloc, which the explicit calls cover.
+  CGRect superviewBounds;
+  void* startStyle;
+  void* endStyle;
+  void* startContent;
+  void* endContent;
+  void* startAncestorStyle;
+  void* endAncestorStyle;
+  int visibleAncestorIndex;
+
+  CGRect startLayout;
+  CGRect startVisibleLayout;
+  CGRect startContentLayout;
+  UIEdgeInsets startClipInsets;
+  CGRect endLayout;
+  CGRect endVisibleLayout;
+  CGRect endContentLayout;
+  UIEdgeInsets endClipInsets;
+  CGRect effectiveStartLayout;
+  CGRect effectiveEndLayout;
+  RNSharedElementGeometryContentEndpoints startContentEndpoints;
+  RNSharedElementGeometryContentEndpoints endContentEndpoints;
+} RNSharedElementEndpointGeometry;
+
 @interface RNSharedElementTransition ()
 - (void)setNode:(RNSharedElementNode*)node forItemAtIndex:(NSUInteger)index;
+- (void)invalidateEndpointGeometry;
 - (void)reloadContentRenderers;
 - (void)requestStylesAndContent;
 - (void)cancelRequestsForItemAtIndex:(NSUInteger)index;
@@ -145,6 +181,8 @@ static BOOL RNSharedElementMoveUsesEndContent(
   RNSharedElementNodeRequest* _styleRequests[4];
   RNSharedElementNodeRequest* _contentRequests[4];
   NSTimeInterval _captureDeadlines[4];
+  RNSharedElementEndpointGeometry _endpointGeometry;
+  BOOL _endpointGeometryValid;
 }
 
 - (instancetype)initWithNodeManager:(RNSharedElementNodeManager*)nodeManager
@@ -314,6 +352,9 @@ static BOOL RNSharedElementMoveUsesEndContent(
   if (previousNode == node) return;
 
   _initialVisibleAncestorIndex = -1;
+  // Identity replacement resets the item's captured style/content, so every
+  // cached endpoint rect derived from them is stale.
+  [self invalidateEndpointGeometry];
   [self resetReadiness];
   [self reloadContentRenderers];
   [self updateStyle];
@@ -337,6 +378,10 @@ static BOOL RNSharedElementMoveUsesEndContent(
   }
   _startNodeConfigured = startConfigured;
   _endNodeConfigured = endConfigured;
+  // Configured-flag changes can retire or revive endpoint content (via the
+  // content-requirement policy and any session discard above), so cached
+  // content-endpoint sizes may no longer describe the surviving contents.
+  [self invalidateEndpointGeometry];
   // Fabric applies configured flags before replacing the endpoint slots. Only
   // reconcile requests here; finalization evaluates visibility/lifecycle once
   // the complete endpoint transaction is installed.
@@ -384,6 +429,9 @@ static BOOL RNSharedElementMoveUsesEndContent(
 
 - (void)contentPolicyDidChange
 {
+  // Animation/moveContent changes alter which endpoint contents are required
+  // and therefore which content rects feed the endpoint structs.
+  [self invalidateEndpointGeometry];
   [self resetReadiness];
   [self reconcileContentRequirements];
   [self requestStylesAndContent];
@@ -412,6 +460,8 @@ static BOOL RNSharedElementMoveUsesEndContent(
   // keep the same endpoint objects while their route stacking reverses, so a
   // previous session's compensation owner must never leak into this one.
   _initialVisibleAncestorIndex = -1;
+  // The ancestor pick is a cache input; a session change re-picks it.
+  [self invalidateEndpointGeometry];
   _failedTransitionId = NSNotFound;
   _captureFailureEmitted = NO;
   _restoredEmitted = NO;
@@ -458,6 +508,8 @@ static BOOL RNSharedElementMoveUsesEndContent(
   // descriptor is reused. Re-evaluate which ancestor is currently visible so
   // reverse motion cannot inherit the opening session's transform basis.
   _initialVisibleAncestorIndex = -1;
+  // The ancestor pick is a cache input; re-picking requires a recompute.
+  [self invalidateEndpointGeometry];
   if (!active) {
     BOOL canRetain = _retainCapture &&
       !_captureFailureEmitted &&
@@ -574,6 +626,9 @@ static BOOL RNSharedElementMoveUsesEndContent(
 {
   _captureRetained = NO;
   _refreshingRetainedCapture = NO;
+  // restartSession drops every item's captured style/content without passing
+  // through didLoadStyle/didLoadContent, so invalidate here explicitly.
+  [self invalidateEndpointGeometry];
   for (RNSharedElementTransitionItem* item in _items) [item restartSession];
   [self reloadContentRenderers];
 }
@@ -582,6 +637,9 @@ static BOOL RNSharedElementMoveUsesEndContent(
 {
   _captureRetained = NO;
   _refreshingRetainedCapture = YES;
+  // A refreshed END (and its ancestor) restarts capture below; even when no
+  // refresh happens the reactivated session re-picks its visible ancestor.
+  [self invalidateEndpointGeometry];
   // START is the pinned visual origin and is never refreshed: native-stack can
   // keep its host attached while moving or mutating the underlying route. END
   // refresh is explicit, and only an attached END invalidates its descriptor.
@@ -864,6 +922,8 @@ static BOOL RNSharedElementMoveUsesEndContent(
     return;
   }
   item.content = content;
+  // Content natural sizes feed the cached content-endpoint structs.
+  [self invalidateEndpointGeometry];
 
   [self reloadContentRenderers];
   [self updateStyle];
@@ -883,6 +943,10 @@ static BOOL RNSharedElementMoveUsesEndContent(
   if (pendingRequest != nil && pendingRequest != request) return;
   if (pendingRequest == request) _styleRequests[index] = nil;
   item.style = style;
+  // Both endpoint layouts AND ancestor styles (transform compensation and the
+  // visible-ancestor pick) are cache inputs, so an ancestor style refresh
+  // invalidates exactly like an endpoint style refresh.
+  [self invalidateEndpointGeometry];
 
   [self updateStyle];
   [self updateNodeVisibility];
@@ -1095,10 +1159,105 @@ static BOOL RNSharedElementMoveUsesEndContent(
   self.onMeasureNode(eventData);
 }
 
+- (void)invalidateEndpointGeometry
+{
+  _endpointGeometryValid = NO;
+}
+
+- (BOOL)isEndpointGeometryCurrentForBounds:(CGRect)parentBounds
+                                startStyle:(RNSharedElementStyle*)startStyle
+                                  endStyle:(RNSharedElementStyle*)endStyle
+                              startContent:(RNSharedElementContent*)startContent
+                                endContent:(RNSharedElementContent*)endContent
+                        startAncestorStyle:(RNSharedElementStyle*)startAncestorStyle
+                          endAncestorStyle:(RNSharedElementStyle*)endAncestorStyle
+{
+  return CGRectEqualToRect(_endpointGeometry.superviewBounds, parentBounds) &&
+    _endpointGeometry.startStyle == (__bridge void*)startStyle &&
+    _endpointGeometry.endStyle == (__bridge void*)endStyle &&
+    _endpointGeometry.startContent == (__bridge void*)startContent &&
+    _endpointGeometry.endContent == (__bridge void*)endContent &&
+    _endpointGeometry.startAncestorStyle == (__bridge void*)startAncestorStyle &&
+    _endpointGeometry.endAncestorStyle == (__bridge void*)endAncestorStyle &&
+    _endpointGeometry.visibleAncestorIndex == _initialVisibleAncestorIndex;
+}
+
+// Resolves every flight-constant endpoint value into overlay coordinates.
+// Runs only when an input changed (capture refresh, endpoint identity change,
+// session/config change, ancestor pick, or host/superview bounds change) —
+// never on a plain progress tick.
+- (void)recomputeEndpointGeometryForBounds:(CGRect)parentBounds
+{
+  RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
+  RNSharedElementTransitionItem* startAncestor = [_items objectAtIndex:ITEM_START_ANCESTOR];
+  RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
+  RNSharedElementTransitionItem* endAncestor = [_items objectAtIndex:ITEM_END_ANCESTOR];
+  RNSharedElementStyle* startStyle = startItem.style;
+  RNSharedElementStyle* endStyle = endItem.style;
+  RNSharedElementContent* startContent = startItem.content;
+  RNSharedElementContent* endContent = endItem.content;
+
+  // Get start layout
+  BOOL startCompensate = _initialVisibleAncestorIndex == 1;
+  CGRect startLayout = startStyle ? [self normalizeLayout:startStyle.layout compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
+  CGRect startVisibleLayout = startStyle ? [self normalizeLayout:[startItem visibleLayoutForAncestor:startAncestor] compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
+  CGRect startContentAtStartLayout = (startStyle && startContent) ? [self normalizeLayout:[startItem contentLayoutForContent:startContent] compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
+  CGRect endContentAtStartLayout = (startStyle && endContent) ? [self normalizeLayout:[startItem contentLayoutForContent:endContent] compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
+  UIEdgeInsets startClipInsets = [self getClipInsets:startLayout visibleLayout:startVisibleLayout];
+
+  // Get end layout
+  BOOL endCompensate = _initialVisibleAncestorIndex == 0;
+  CGRect endLayout = endStyle ? [self normalizeLayout:endStyle.layout compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
+  CGRect endVisibleLayout = endStyle ? [self normalizeLayout:[endItem visibleLayoutForAncestor:endAncestor] compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
+  CGRect startContentAtEndLayout = (endStyle && startContent) ? [self normalizeLayout:[endItem contentLayoutForContent:startContent] compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
+  CGRect endContentAtEndLayout = (endStyle && endContent) ? [self normalizeLayout:[endItem contentLayoutForContent:endContent] compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
+  UIEdgeInsets endClipInsets = [self getClipInsets:endLayout visibleLayout:endVisibleLayout];
+
+  CGRect effectiveStartLayout = startStyle ? startLayout : endLayout;
+  CGRect effectiveEndLayout = endStyle ? endLayout : startLayout;
+
+  _endpointGeometry.startLayout = startLayout;
+  _endpointGeometry.startVisibleLayout = startVisibleLayout;
+  _endpointGeometry.startContentLayout = startContentAtStartLayout;
+  _endpointGeometry.startClipInsets = startClipInsets;
+  _endpointGeometry.endLayout = endLayout;
+  _endpointGeometry.endVisibleLayout = endVisibleLayout;
+  _endpointGeometry.endContentLayout = endContentAtEndLayout;
+  _endpointGeometry.endClipInsets = endClipInsets;
+  _endpointGeometry.effectiveStartLayout = effectiveStartLayout;
+  _endpointGeometry.effectiveEndLayout = effectiveEndLayout;
+  _endpointGeometry.startContentEndpoints = RNSharedElementContentEndpoints(
+    startContentAtStartLayout,
+    startStyle != nil && startContent != nil,
+    startContentAtEndLayout,
+    endStyle != nil && startContent != nil,
+    effectiveStartLayout.size,
+    effectiveEndLayout.size
+  );
+  _endpointGeometry.endContentEndpoints = RNSharedElementContentEndpoints(
+    endContentAtStartLayout,
+    startStyle != nil && endContent != nil,
+    endContentAtEndLayout,
+    endStyle != nil && endContent != nil,
+    effectiveStartLayout.size,
+    effectiveEndLayout.size
+  );
+
+  _endpointGeometry.superviewBounds = parentBounds;
+  _endpointGeometry.startStyle = (__bridge void*)startStyle;
+  _endpointGeometry.endStyle = (__bridge void*)endStyle;
+  _endpointGeometry.startContent = (__bridge void*)startContent;
+  _endpointGeometry.endContent = (__bridge void*)endContent;
+  _endpointGeometry.startAncestorStyle = (__bridge void*)startAncestor.style;
+  _endpointGeometry.endAncestorStyle = (__bridge void*)endAncestor.style;
+  _endpointGeometry.visibleAncestorIndex = _initialVisibleAncestorIndex;
+  _endpointGeometryValid = YES;
+}
+
 - (void) updateStyle
 {
   if (!_initialLayoutPassCompleted || !_active) return;
-  
+
   // Local data
   RNSharedElementTransitionItem* startItem = [_items objectAtIndex:ITEM_START];
   RNSharedElementTransitionItem* startAncestor = [_items objectAtIndex:ITEM_START_ANCESTOR];
@@ -1108,7 +1267,7 @@ static BOOL RNSharedElementMoveUsesEndContent(
   RNSharedElementStyle* endStyle = endItem.style;
   RNSharedElementContent* startContent = startItem.content;
   RNSharedElementContent* endContent = endItem.content;
-  
+
   // Determine starting scene that is currently visible to the user
   if (_initialVisibleAncestorIndex < 0) {
     RNSharedElementStyle* startAncenstorStyle = startAncestor.style;
@@ -1123,51 +1282,38 @@ static BOOL RNSharedElementMoveUsesEndContent(
       _initialVisibleAncestorIndex = endAncestorVisibility > startAncestorVisibility ? 1 : 0;
     }
   }
-  
-  // Get start layout
-  BOOL startCompensate = _initialVisibleAncestorIndex == 1;
-  CGRect startLayout = startStyle ? [self normalizeLayout:startStyle.layout compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
-  CGRect startVisibleLayout = startStyle ? [self normalizeLayout:[startItem visibleLayoutForAncestor:startAncestor] compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
-  CGRect startContentAtStartLayout = (startStyle && startContent) ? [self normalizeLayout:[startItem contentLayoutForContent:startContent] compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
-  CGRect endContentAtStartLayout = (startStyle && endContent) ? [self normalizeLayout:[startItem contentLayoutForContent:endContent] compensateForTransforms:startCompensate ancestor:startAncestor otherAncestor:endAncestor] : CGRectZero;
-  CGRect startContentLayout = startContentAtStartLayout;
-  UIEdgeInsets startClipInsets = [self getClipInsets:startLayout visibleLayout:startVisibleLayout];
-  
-  // Get end layout
-  BOOL endCompensate = _initialVisibleAncestorIndex == 0;
-  CGRect endLayout = endStyle ? [self normalizeLayout:endStyle.layout compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
-  CGRect endVisibleLayout = endStyle ? [self normalizeLayout:[endItem visibleLayoutForAncestor:endAncestor] compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
-  CGRect startContentAtEndLayout = (endStyle && startContent) ? [self normalizeLayout:[endItem contentLayoutForContent:startContent] compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
-  CGRect endContentAtEndLayout = (endStyle && endContent) ? [self normalizeLayout:[endItem contentLayoutForContent:endContent] compensateForTransforms:endCompensate ancestor:endAncestor otherAncestor:startAncestor] : CGRectZero;
-  CGRect endContentLayout = endContentAtEndLayout;
-  UIEdgeInsets endClipInsets = [self getClipInsets:endLayout visibleLayout:endVisibleLayout];
 
   if (!startStyle && !endStyle) return;
-  CGRect effectiveStartLayout = startStyle ? startLayout : endLayout;
-  CGRect effectiveEndLayout = endStyle ? endLayout : startLayout;
-  RNSharedElementGeometryContentEndpoints startContentEndpoints =
-    RNSharedElementContentEndpoints(
-      startContentAtStartLayout,
-      startStyle != nil && startContent != nil,
-      startContentAtEndLayout,
-      endStyle != nil && startContent != nil,
-      effectiveStartLayout.size,
-      effectiveEndLayout.size
-    );
-  RNSharedElementGeometryContentEndpoints endContentEndpoints =
-    RNSharedElementContentEndpoints(
-      endContentAtStartLayout,
-      startStyle != nil && endContent != nil,
-      endContentAtEndLayout,
-      endStyle != nil && endContent != nil,
-      effectiveStartLayout.size,
-      effectiveEndLayout.size
-    );
+
+  // Flight-constant endpoint geometry. Explicit invalidation from every input
+  // mutation path is the primary trigger; the pointer/bounds key check below
+  // is the per-tick safety net (a stale cache would fly mispositioned).
+  CGRect parentBounds = self.superview.bounds;
+  if (!_endpointGeometryValid ||
+      ![self isEndpointGeometryCurrentForBounds:parentBounds
+                                     startStyle:startStyle
+                                       endStyle:endStyle
+                                   startContent:startContent
+                                     endContent:endContent
+                           startAncestorStyle:startAncestor.style
+                             endAncestorStyle:endAncestor.style]) {
+    [self recomputeEndpointGeometryForBounds:parentBounds];
+  }
+  const RNSharedElementEndpointGeometry* endpointGeometry = &_endpointGeometry;
+  CGRect startLayout = endpointGeometry->startLayout;
+  CGRect startVisibleLayout = endpointGeometry->startVisibleLayout;
+  CGRect startContentLayout = endpointGeometry->startContentLayout;
+  UIEdgeInsets startClipInsets = endpointGeometry->startClipInsets;
+  CGRect endLayout = endpointGeometry->endLayout;
+  CGRect endVisibleLayout = endpointGeometry->endVisibleLayout;
+  CGRect endContentLayout = endpointGeometry->endContentLayout;
+  UIEdgeInsets endClipInsets = endpointGeometry->endClipInsets;
+
   RNSharedElementGeometryFrame geometryFrame = RNSharedElementGeometryEvaluate(
-    effectiveStartLayout,
-    effectiveEndLayout,
-    startContentEndpoints,
-    endContentEndpoints,
+    endpointGeometry->effectiveStartLayout,
+    endpointGeometry->effectiveEndLayout,
+    endpointGeometry->startContentEndpoints,
+    endpointGeometry->endContentEndpoints,
     _nodePosition,
     (RNSharedElementGeometryResize)_resize,
     (RNSharedElementGeometryAlign)_align
@@ -1193,7 +1339,6 @@ static BOOL RNSharedElementMoveUsesEndContent(
   }
   
   // Update frame
-  CGRect parentBounds = self.superview.bounds;
   // NOTE: On old arch this used [super reactSetFrame:] (UIView+React). Setting
   // the frame directly is arch-neutral and byte-for-byte equivalent here: the
   // view always occupies the full bounds of its overlay superview. Guarded:
@@ -1375,8 +1520,20 @@ static BOOL RNSharedElementMoveUsesEndContent(
   }
 }
 
+- (void)didMoveToSuperview
+{
+  [super didMoveToSuperview];
+  // Cached rects are expressed in superview coordinates; a re-parent changes
+  // the coordinate basis even when the new superview has identical bounds.
+  [self invalidateEndpointGeometry];
+}
+
 - (void) hostBoundsDidChange:(CGRect)bounds
 {
+  // The host (= superview) bounds are a cache input. The per-tick bounds
+  // equality check would also catch this, but a bounds-preserving relayout can
+  // still move the host within the window, so invalidate explicitly.
+  [self invalidateEndpointGeometry];
   // Only after the frame bounds have been set by the RN layout-system
   // we schedule a layout-fetch to run after these updates to ensure
   // that Yoga/UIManager has finished the initial layout pass.
