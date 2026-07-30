@@ -68,6 +68,12 @@
   
   __weak UIView* _sourceView;
   RNSharedElementNodeResolvedSource* _resolvedSource;
+  // The exact UIImageView instance the "image" KVO observer is currently
+  // registered on. contentView (and the descendant image-view lookup inside
+  // it) walks the LIVE view hierarchy and can resolve to a different object
+  // across calls (e.g. an ImageBackground-style inner image remounting), so
+  // removal must target this stored reference, never a freshly recomputed one.
+  __weak UIView* _observedContentView;
   __weak UIView* _leasedView;
   BOOL _leasedViewWasHidden;
   CGFloat _leasedViewOpacity;
@@ -601,15 +607,23 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
   if (_resolvedSource.view != nil && _resolvedSource.view != resolvedSource.view) {
     [self removeStyleObservers: _resolvedSource.view];
   }
-  if (_resolvedSource.contentView != nil && _resolvedSource.contentView != resolvedSource.contentView) {
-    [self removeContentObservers: _resolvedSource.contentView];
+  // Resolve the image view the NEW contentView would observe and compare it
+  // against the instance we actually hold an observer on (_observedContentView),
+  // not against the recomputed old/new contentView objects themselves — those
+  // can both change identity across calls without _observedContentView ever
+  // having been updated, which is exactly the stale-removal hazard here.
+  UIView* nextObservedContentView = resolvedSource.contentView != nil
+    ? [RNSharedElementContent imageViewFromView:resolvedSource.contentView]
+    : nil;
+  if (_observedContentView != nil && _observedContentView != nextObservedContentView) {
+    [self removeContentObservers];
   }
-  
+
   // Add new observers
   if (resolvedSource.view != nil && _resolvedSource.view != resolvedSource.view) {
     [self addStyleObservers:resolvedSource.view];
   }
-  if (resolvedSource.contentView != nil && _resolvedSource.contentView != resolvedSource.contentView) {
+  if (nextObservedContentView != nil && _observedContentView != nextObservedContentView) {
     [self addContentObservers:resolvedSource.contentView];
   }
   
@@ -759,18 +773,25 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
 
 - (void) addContentObservers:(UIView*)view
 {
-  if ([RNSharedElementContent isKindOfImageView:view]) {
-    UIImageView* imageView = [RNSharedElementContent imageViewFromView:view];
-    [imageView addObserver:self forKeyPath:@"image" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:nil];
-  }
+  if (![RNSharedElementContent isKindOfImageView:view]) return;
+  UIImageView* imageView = [RNSharedElementContent imageViewFromView:view];
+  if (imageView == nil) return;
+  [imageView addObserver:self forKeyPath:@"image" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:nil];
+  // Record the exact instance that was just observed. removeContentObservers
+  // MUST remove from this same reference, never from a freshly recomputed
+  // contentView/imageViewFromView lookup (see the ivar comment) — that
+  // recomputation can silently resolve to a different, unobserved object
+  // (e.g. after an ImageBackground-style inner image remounts), and
+  // removeObserver:forKeyPath: on the wrong object is an NSRangeException.
+  _observedContentView = imageView;
 }
 
-- (void) removeContentObservers:(UIView*)view
+- (void) removeContentObservers
 {
-  if ([RNSharedElementContent isKindOfImageView:view]) {
-    UIImageView* imageView = [RNSharedElementContent imageViewFromView:view];
-    [imageView removeObserver:self forKeyPath:@"image"];
-  }
+  UIView* observedView = _observedContentView;
+  _observedContentView = nil;
+  if (observedView == nil) return;
+  [observedView removeObserver:self forKeyPath:@"image"];
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
