@@ -272,10 +272,61 @@ ancestorMountGeneration:0];
   _transition.active = newProps.active;
 }
 
+template <typename TEndpoint>
+static bool RNSEEndpointPropsEqual(const TEndpoint& a, const TEndpoint& b)
+{
+  return a.node.nodeHandle == b.node.nodeHandle &&
+    a.node.surfaceId == b.node.surfaceId &&
+    a.node.mountGeneration == b.node.mountGeneration &&
+    a.node.isParent == b.node.isParent &&
+    a.node.captureMode == b.node.captureMode &&
+    a.node.nodeStyle == b.node.nodeStyle &&
+    a.ancestor.nodeHandle == b.ancestor.nodeHandle &&
+    a.ancestor.surfaceId == b.ancestor.surfaceId &&
+    a.ancestor.mountGeneration == b.ancestor.mountGeneration &&
+    a.ancestor.isParent == b.ancestor.isParent &&
+    a.ancestor.captureMode == b.ancestor.captureMode &&
+    a.ancestor.nodeStyle == b.ancestor.nodeStyle;
+}
+
+/**
+ * True when the ONLY change between prop generations is nodePosition — the
+ * animated-progress case, which is every frame of every flight and drag.
+ * Diffed against oldProps (not cached state) so a missed field can only cost
+ * the fast path, never drop a real prop change.
+ */
+static bool RNSEOnlyNodePositionChanged(
+  const RNSharedElementTransitionProps& a,
+  const RNSharedElementTransitionProps& b)
+{
+  return a.transitionId == b.transitionId &&
+    a.active == b.active &&
+    a.animation == b.animation &&
+    a.moveContent == b.moveContent &&
+    a.resize == b.resize &&
+    a.align == b.align &&
+    a.retainCapture == b.retainCapture &&
+    a.refreshRetainedEnd == b.refreshRetainedEnd &&
+    a.concealStart == b.concealStart &&
+    a.concealEnd == b.concealEnd &&
+    RNSEEndpointPropsEqual(a.startNode, b.startNode) &&
+    RNSEEndpointPropsEqual(a.endNode, b.endNode);
+}
+
 - (void)updateProps:(const Props::Shared&)props oldProps:(const Props::Shared&)oldProps
 {
   const auto& newProps = static_cast<const RNSharedElementTransitionProps&>(*props);
   [self rnse_ensureTransition];
+  if (oldProps != nullptr && _transition != nil) {
+    const auto& previous = static_cast<const RNSharedElementTransitionProps&>(*oldProps);
+    if (RNSEOnlyNodePositionChanged(newProps, previous)) {
+      // ~60 objc setter calls + string/struct compares skipped per plane per
+      // frame on the main thread, for the common animated-progress commit.
+      _transition.nodePosition = (CGFloat)newProps.nodePosition;
+      [super updateProps:props oldProps:oldProps];
+      return;
+    }
+  }
   [self rnse_applyProps:newProps];
   [super updateProps:props oldProps:oldProps];
 }

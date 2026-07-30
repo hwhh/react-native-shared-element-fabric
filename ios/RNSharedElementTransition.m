@@ -1196,8 +1196,12 @@ static BOOL RNSharedElementMoveUsesEndContent(
   CGRect parentBounds = self.superview.bounds;
   // NOTE: On old arch this used [super reactSetFrame:] (UIView+React). Setting
   // the frame directly is arch-neutral and byte-for-byte equivalent here: the
-  // view always occupies the full bounds of its overlay superview.
-  self.frame = parentBounds;
+  // view always occupies the full bounds of its overlay superview. Guarded:
+  // this runs on every progress tick, and an unconditional write dirties the
+  // layer each frame.
+  if (!CGRectEqualToRect(self.frame, parentBounds)) {
+    self.frame = parentBounds;
+  }
   
   // Update clipping mask (handles scrollview/parent clipping)
   // This kind of clipping is performed at the top level.
