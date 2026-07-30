@@ -461,12 +461,25 @@ static CGFloat RNSharedElementCaptureScale(CGRect bounds, CGFloat preferredScale
 // Snapshot endpoints are frequently magnified in flight (a list card growing
 // into a detail hero). At native scale that start-sized raster is upscaled the
 // whole flight and the clone flies visibly soft, snapping sharp only at
-// hand-off. Supersample small endpoints so a ~2x growth still lands crisp;
+// hand-off. Supersample SMALL endpoints so a ~2x growth still lands crisp;
 // large endpoints keep native scale, and the absolute budget clamp above is
 // always respected. Hierarchy/backdrop captures never magnify and must not
-// pay for headroom, so they keep RNSharedElementCaptureScale.
+// pay for headroom, so they keep RNSharedElementCaptureScale (checked: that
+// path only clamps DOWN to the pixel budget and grants no headroom).
+//
+// Headroom is granted by POINT AREA, tapering to none for card-sized sources:
+// full 2x below ~128x128pt (title/amount runs, chips, avatars — the elements
+// that really magnify ~2x in flights), none at/above ~200x200pt. Tradeoff:
+// a mid/large endpoint that genuinely magnifies flies slightly softer than
+// with unconditional 2x headroom, but a 378x113pt list card no longer rasters
+// at scale 6 (2268x677 — 4x the pixels and capture cost of native scale 3)
+// for a flight that barely magnifies it. The absolute headroom pixel budget
+// remains as a secondary clamp, and headroom can never exceed 2x the
+// preferred (device) scale.
 #define RNSE_CAPTURE_GROWTH_HEADROOM 2.0
 #define RNSE_CAPTURE_HEADROOM_MAX_PIXELS (RNSE_MAX_CAPTURE_PIXELS / 2.0)
+#define RNSE_CAPTURE_HEADROOM_FULL_AREA 16384.0
+#define RNSE_CAPTURE_HEADROOM_ZERO_AREA 40000.0
 
 static CGFloat RNSharedElementSnapshotCaptureScale(
   CGRect bounds,
@@ -476,10 +489,20 @@ static CGFloat RNSharedElementSnapshotCaptureScale(
   CGFloat pointPixels = MAX(0.0f, bounds.size.width) *
     MAX(0.0f, bounds.size.height);
   if (pointPixels <= 0.0f || baseScale <= 0.0f) return baseScale;
-  // Partial grant, mirroring Android's fitSnapshot: when the full 2x
+  // Area taper: 1.0 (full headroom) at/below FULL_AREA, 0.0 (no headroom)
+  // at/above ZERO_AREA, linear in between.
+  double taper = (RNSE_CAPTURE_HEADROOM_ZERO_AREA - (double)pointPixels) /
+    (RNSE_CAPTURE_HEADROOM_ZERO_AREA - RNSE_CAPTURE_HEADROOM_FULL_AREA);
+  taper = MAX(0.0, MIN(1.0, taper));
+  double headroomFactor = 1.0 + ((RNSE_CAPTURE_GROWTH_HEADROOM - 1.0) * taper);
+  double headroomScale = baseScale * headroomFactor;
+  headroomScale = MIN(
+    headroomScale,
+    RNSE_CAPTURE_GROWTH_HEADROOM * (double)preferredScale
+  );
+  // Partial grant, mirroring Android's fitSnapshot: when the tapered
   // supersample would exceed the headroom budget, keep as much headroom as
-  // fits instead of dropping to none — mid-size endpoints still land crisper.
-  double headroomScale = baseScale * RNSE_CAPTURE_GROWTH_HEADROOM;
+  // fits instead of dropping to none.
   double headroomPixels = pointPixels * headroomScale * headroomScale;
   if (headroomPixels > RNSE_CAPTURE_HEADROOM_MAX_PIXELS) {
     headroomScale = sqrt(RNSE_CAPTURE_HEADROOM_MAX_PIXELS / pointPixels);
