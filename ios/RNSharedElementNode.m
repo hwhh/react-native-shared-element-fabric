@@ -246,6 +246,58 @@ static NSMutableSet<NSString *> *RNSharedElementHierarchyDrawBlankClasses(void)
   return classes;
 }
 
+// Provisional per-class count of blank hierarchy-draw observations. A single
+// flat draw is cheap to hit legitimately (e.g. a still-loading thumbnail's
+// placeholder frame is genuinely blank, not a Fabric replay failure), so
+// poisoning the class on that alone degrades every later, otherwise-fine
+// capture of the same class. Two independent observations are required
+// before a class is cached into RNSharedElementHierarchyDrawBlankClasses.
+// Main-thread only.
+static NSCountedSet<NSString *> *RNSharedElementHierarchyBlankObservationCounts(void)
+{
+  static NSCountedSet<NSString *> *counts;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    counts = [[NSCountedSet alloc] init];
+  });
+  return counts;
+}
+
+#define RNSE_HIERARCHY_BLANK_POISON_THRESHOLD 2
+
+// Every Nth capture of an already-poisoned class re-attempts the real
+// hierarchy draw instead of going straight past it, so a class poisoned by a
+// transient state (e.g. only ever captured while a placeholder was showing)
+// can prove itself fixed and be un-poisoned. The other (N-1)/N captures keep
+// skipping the draw entirely — that skip is the whole point of the cache.
+#define RNSE_HIERARCHY_BLANK_RETRY_INTERVAL 8
+
+static NSMutableDictionary<NSString *, NSNumber *> *RNSharedElementHierarchyBlankRetryCounters(void)
+{
+  static NSMutableDictionary<NSString *, NSNumber *> *counters;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    counters = [[NSMutableDictionary alloc] init];
+  });
+  return counters;
+}
+
+// Whether this capture should attempt the real hierarchy draw. Unpoisoned
+// classes always do; a poisoned class only retries on every Nth capture, so
+// the class can self-heal (see the successful-draw branch below) without
+// losing most of the caching benefit.
+static BOOL RNSharedElementShouldAttemptHierarchyDraw(NSString *viewClassName)
+{
+  if (![RNSharedElementHierarchyDrawBlankClasses() containsObject:viewClassName]) {
+    return YES;
+  }
+  NSMutableDictionary<NSString *, NSNumber *> *counters =
+    RNSharedElementHierarchyBlankRetryCounters();
+  NSUInteger attempt = counters[viewClassName].unsignedIntegerValue + 1;
+  counters[viewClassName] = @(attempt);
+  return (attempt % RNSE_HIERARCHY_BLANK_RETRY_INTERVAL) == 0;
+}
+
 /**
  * The interior of a drawn hierarchy image, past the root's own chrome. Root
  * background, border ring, and corner anti-aliasing all survive a hierarchy
@@ -311,8 +363,7 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
     view.subviews.count > 0 || view.layer.sublayers.count > 0;
   UIImage *image = nil;
   BOOL needsModelLayerFallback = YES;
-  if (![RNSharedElementHierarchyDrawBlankClasses()
-        containsObject:viewClassName]) {
+  if (RNSharedElementShouldAttemptHierarchyDraw(viewClassName)) {
     __block BOOL complete = NO;
     image = [renderer imageWithActions:^(
       UIGraphicsImageRendererContext * _Nonnull rendererContext
@@ -351,9 +402,31 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
     // Fabric replay-failure signature. A legitimately uniform scene (solid
     // loading screen: visible but flat) and a transient !complete (not yet in
     // a window) must not permanently poison a class whose hierarchy draw
-    // normally works.
+    // normally works. Even that signature only poisons after a SECOND
+    // independent observation — see RNSharedElementHierarchyBlankObservationCounts.
     if (complete && requiresContentVariation && !hasVisiblePixel) {
-      [RNSharedElementHierarchyDrawBlankClasses() addObject:viewClassName];
+      NSCountedSet<NSString *> *blankCounts =
+        RNSharedElementHierarchyBlankObservationCounts();
+      [blankCounts addObject:viewClassName];
+      if ([blankCounts countForObject:viewClassName] >=
+          RNSE_HIERARCHY_BLANK_POISON_THRESHOLD) {
+        [RNSharedElementHierarchyDrawBlankClasses() addObject:viewClassName];
+      }
+    } else if (complete && !needsModelLayerFallback) {
+      // A successful hierarchy draw disproves the replay-failure signature
+      // for this class (whether freshly observed or via the periodic retry
+      // above) — forget any poisoned/provisional state so future captures
+      // stop paying, or re-incurring, the model-layer fallback cost.
+      [RNSharedElementHierarchyDrawBlankClasses() removeObject:viewClassName];
+      // NSCountedSet has no "remove all occurrences" API: removeObject:
+      // only decrements its per-object count by one, so drain it explicitly.
+      NSCountedSet<NSString *> *blankObservationCounts =
+        RNSharedElementHierarchyBlankObservationCounts();
+      while ([blankObservationCounts countForObject:viewClassName] > 0) {
+        [blankObservationCounts removeObject:viewClassName];
+      }
+      [RNSharedElementHierarchyBlankRetryCounters()
+        removeObjectForKey:viewClassName];
     }
   }
   if (needsModelLayerFallback) {
