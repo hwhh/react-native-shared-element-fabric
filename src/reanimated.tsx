@@ -122,6 +122,39 @@ function PerPlaneProgressTransition({
   );
 }
 
+// Joins the hub AND keeps forwarding this plane's own animated nodePosition.
+// A native binary built with hub support ignores nodePosition while
+// hub-joined (see RNSEHubIdAccessor / _hubJoined in
+// RNSharedElementTransitionComponentView.mm), so this costs nothing there.
+// A native binary built BEFORE hub support landed has no hubId prop at all
+// and simply consumes nodePosition as it always did. Dropping this forward
+// whenever hubId is set (as a JS-only OTA update can, ahead of the native
+// binary it ships against) silently freezes every transition on such a
+// binary — this restores the documented automatic fallback.
+function HubWithFallbackTransition({
+  hubId,
+  progress,
+  ...props
+}: BaseProps & Readonly<{ hubId: string; progress: SharedValue<number> }>) {
+  const animatedProps = useAnimatedProps(() => {
+    "worklet";
+    const value = progress.value;
+    return {
+      nodePosition: Number.isFinite(value)
+        ? Math.max(0, Math.min(1, value))
+        : 0,
+    };
+  });
+
+  return (
+    <SharedElementTransitionRenderer
+      {...props}
+      SharedElementComponent={RNSharedElementTransitionView}
+      nativeProgressProps={{ hubId, animatedProps }}
+    />
+  );
+}
+
 /**
  * Reanimated 4 progress adapter over the same native transition engine.
  * No measurement, capture, or rendering logic is duplicated here.
@@ -138,6 +171,11 @@ export function ReanimatedSharedElementTransition(
 ) {
   const { hubId, progress, ...rest } = props;
   if (hubId != null && isHubSupported) {
+    if (progress != null) {
+      return (
+        <HubWithFallbackTransition {...rest} hubId={hubId} progress={progress} />
+      );
+    }
     return (
       <SharedElementTransitionRenderer
         {...rest}
