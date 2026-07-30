@@ -22,9 +22,15 @@
 - (instancetype)initWithView:(UIView*) view hasChildImageView:(BOOL)hasChildImageView;
 @end
 
+// Acquire returns an opaque owner token (currently the visibility-lease
+// generation at acquire time); release must present that same token. A
+// stale token — minted before a Fabric recycle/invalidate bumped the
+// generation — is a no-op on release, so a late release from a node that
+// no longer owns the current lease cannot un-hide a view a DIFFERENT node
+// has legitimately leased since the recycle.
 @protocol RNSharedElementVisibilityLeasing <NSObject>
-- (void)rnse_acquireVisibilityLease;
-- (void)rnse_releaseVisibilityLease;
+- (id)rnse_acquireVisibilityLease;
+- (void)rnse_releaseVisibilityLease:(id)token;
 - (CGFloat)rnse_requestedOpacity;
 @end
 
@@ -77,6 +83,7 @@
   __weak UIView* _leasedView;
   BOOL _leasedViewWasHidden;
   CGFloat _leasedViewOpacity;
+  id _leaseToken;
   NSDictionary<NSString*, id>* _styleConfig;
 }
 
@@ -570,6 +577,7 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
     _leasedView = nil;
     _leasedViewWasHidden = NO;
     _leasedViewOpacity = 1.0f;
+    _leaseToken = nil;
     _styleConfig = [styleConfig copy];
     _resolvedSource = [RNSharedElementNodeResolvedSource sourceWithView:nil];
     [self updateResolvedSource:YES];
@@ -673,7 +681,8 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
     _leasedViewWasHidden = visibilityView.hidden;
     _leasedViewOpacity = visibilityView.layer.opacity;
     if ([visibilityView respondsToSelector:@selector(rnse_acquireVisibilityLease)]) {
-      [(id<RNSharedElementVisibilityLeasing>)visibilityView rnse_acquireVisibilityLease];
+      _leaseToken =
+        [(id<RNSharedElementVisibilityLeasing>)visibilityView rnse_acquireVisibilityLease];
     } else {
       visibilityView.hidden = YES;
       visibilityView.layer.opacity = 0.0f;
@@ -685,8 +694,9 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
 - (void)releaseVisibilityLease
 {
   UIView* leasedView = _leasedView;
-  if ([leasedView respondsToSelector:@selector(rnse_releaseVisibilityLease)]) {
-    [(id<RNSharedElementVisibilityLeasing>)leasedView rnse_releaseVisibilityLease];
+  id leaseToken = _leaseToken;
+  if ([leasedView respondsToSelector:@selector(rnse_releaseVisibilityLease:)]) {
+    [(id<RNSharedElementVisibilityLeasing>)leasedView rnse_releaseVisibilityLease:leaseToken];
   } else if (leasedView != nil) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -697,6 +707,7 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
   _leasedView = nil;
   _leasedViewWasHidden = NO;
   _leasedViewOpacity = 1.0f;
+  _leaseToken = nil;
 }
 
 + (RNSharedElementNodeResolvedSource*) resolveSource:(UIView*) view

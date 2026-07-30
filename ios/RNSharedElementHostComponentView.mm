@@ -25,8 +25,8 @@ static void RNSharedElementSetOpacityWithoutActions(
 }
 
 @interface RNSharedElementHostComponentView () <RCTRNSharedElementHostViewProtocol>
-- (void)rnse_acquireVisibilityLease;
-- (void)rnse_releaseVisibilityLease;
+- (id)rnse_acquireVisibilityLease;
+- (void)rnse_releaseVisibilityLease:(id)token;
 - (void)rnse_clearVisibilityLeases;
 - (CGFloat)rnse_requestedOpacity;
 - (void)rnse_emitUnavailableIfPossible;
@@ -39,6 +39,12 @@ static void RNSharedElementSetOpacityWithoutActions(
   int32_t _mountGeneration;
   BOOL _didEmitRegistration;
   NSUInteger _visibilityLeaseCount;
+  // Bumped by every recycle/invalidate. Each acquire hands out this value as
+  // an owner token; a release only takes effect while its token still
+  // matches, so a node whose token predates a recycle cannot un-hide/decrement
+  // a lease a different node has legitimately acquired on this (reused) view
+  // since then.
+  NSUInteger _visibilityLeaseGeneration;
   BOOL _requestedHidden;
   CGFloat _requestedOpacity;
 }
@@ -130,19 +136,30 @@ static void RNSharedElementSetOpacityWithoutActions(
   [super setHidden:_visibilityLeaseCount > 0 ? YES : hidden];
 }
 
-- (void)rnse_acquireVisibilityLease
+- (id)rnse_acquireVisibilityLease
 {
   _visibilityLeaseCount++;
-  if (_visibilityLeaseCount != 1) return;
-  _requestedHidden = [super isHidden];
-  _requestedOpacity = self.layer.opacity;
-  [super setHidden:YES];
-  RNSharedElementSetOpacityWithoutActions(self.layer, 0.0f);
+  if (_visibilityLeaseCount == 1) {
+    _requestedHidden = [super isHidden];
+    _requestedOpacity = self.layer.opacity;
+    [super setHidden:YES];
+    RNSharedElementSetOpacityWithoutActions(self.layer, 0.0f);
+  }
+  return @(_visibilityLeaseGeneration);
 }
 
-- (void)rnse_releaseVisibilityLease
+- (void)rnse_releaseVisibilityLease:(id)token
 {
   if (_visibilityLeaseCount == 0) return;
+  // A stale token (minted before the last rnse_clearVisibilityLeases) no
+  // longer owns a lease on this view identity — that call already restored
+  // visibility for its generation, and the count since then belongs to
+  // whatever legitimately acquired afterward. Applying a stale release here
+  // would decrement/un-hide a lease a DIFFERENT node currently holds.
+  if (![token isKindOfClass:[NSNumber class]] ||
+      ((NSNumber *)token).unsignedIntegerValue != _visibilityLeaseGeneration) {
+    return;
+  }
   _visibilityLeaseCount--;
   if (_visibilityLeaseCount == 0) {
     [super setHidden:_requestedHidden];
@@ -152,6 +169,9 @@ static void RNSharedElementSetOpacityWithoutActions(
 
 - (void)rnse_clearVisibilityLeases
 {
+  // Always bump so any lease token issued up to this point is provably stale
+  // afterward, even if this generation's count happens to already be zero.
+  _visibilityLeaseGeneration++;
   if (_visibilityLeaseCount == 0) return;
   _visibilityLeaseCount = 0;
   [super setHidden:_requestedHidden];
