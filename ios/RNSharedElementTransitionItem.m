@@ -74,10 +74,27 @@
   _visibleLayoutCache = CGRectNull;
 }
 
+// Re-fetches this item's style/content in place for a retained-capture
+// refresh. Unlike -restartSession, the previously captured style/content --
+// and therefore any live-view visibility lease already held on their
+// behalf -- are left exactly as they are: the twin keeps painting its
+// last-known-good pixels and the live source stays exactly as
+// concealed/revealed as it already was, until the refreshed values replace
+// them atomically (see RNSharedElementTransition's didLoadStyle:/
+// didLoadContent:). An idle refresh must never have a frame where neither
+// the twin nor the live view holds current pixels.
+- (void)beginRetainedRefresh
+{
+  _needsLayout = _node != nil;
+  _needsContent = !_isAncestor && (_node != nil);
+  _hasCalledOnMeasure = NO;
+  _visibleLayoutCache = CGRectNull;
+}
+
 - (BOOL)refreshForRetainedReactivation
 {
   if (_node == nil || ![_node isSourceAttached]) return NO;
-  [self restartSession];
+  [self beginRetainedRefresh];
   return YES;
 }
 

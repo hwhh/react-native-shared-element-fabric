@@ -645,20 +645,27 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
   if (![self isExactSourceAttached]) return;
   UIView* visibilityView = [self visibilityView];
   if (_leasedView == visibilityView) return;
+  // A resolved-source swap while already concealed (Fabric view-flattening
+  // re-parenting the node mid-capture, or an on-demand rearm) reveals the
+  // previous view and conceals the new one. Both mutations land in one
+  // disabled-actions transaction so they always composite in the same frame:
+  // two independently-committed transactions could otherwise interleave with
+  // an unrelated commit and let a frame show neither, or both, views.
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
   [self releaseVisibilityLease];
-  if (visibilityView == nil) return;
-  _leasedView = visibilityView;
-  _leasedViewWasHidden = visibilityView.hidden;
-  _leasedViewOpacity = visibilityView.layer.opacity;
-  if ([visibilityView respondsToSelector:@selector(rnse_acquireVisibilityLease)]) {
-    [(id<RNSharedElementVisibilityLeasing>)visibilityView rnse_acquireVisibilityLease];
-  } else {
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    visibilityView.hidden = YES;
-    visibilityView.layer.opacity = 0.0f;
-    [CATransaction commit];
+  if (visibilityView != nil) {
+    _leasedView = visibilityView;
+    _leasedViewWasHidden = visibilityView.hidden;
+    _leasedViewOpacity = visibilityView.layer.opacity;
+    if ([visibilityView respondsToSelector:@selector(rnse_acquireVisibilityLease)]) {
+      [(id<RNSharedElementVisibilityLeasing>)visibilityView rnse_acquireVisibilityLease];
+    } else {
+      visibilityView.hidden = YES;
+      visibilityView.layer.opacity = 0.0f;
+    }
   }
+  [CATransaction commit];
 }
 
 - (void)releaseVisibilityLease

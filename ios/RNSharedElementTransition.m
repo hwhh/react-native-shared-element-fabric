@@ -178,6 +178,13 @@ typedef struct {
   BOOL _captureFailureEmitted;
   BOOL _captureRetained;
   BOOL _refreshingRetainedCapture;
+  // Whether END's style/content are still awaiting their refreshed values
+  // (independent of -isEndpointReadyAtIndex:, which deliberately keeps
+  // reporting the item ready throughout a refresh so the twin never blanks).
+  // Used only to keep the capture-timeout watchdog armed against a refresh
+  // that never lands, not to drive any visible concealment/geometry.
+  BOOL _endStyleRefreshPending;
+  BOOL _endContentRefreshPending;
   NSUInteger _captureDeadlineGeneration;
   NSInteger _failedTransitionId;
   BOOL _startNodeConfigured;
@@ -218,6 +225,8 @@ typedef struct {
     _captureFailureEmitted = NO;
     _captureRetained = NO;
     _refreshingRetainedCapture = NO;
+    _endStyleRefreshPending = NO;
+    _endContentRefreshPending = NO;
     _captureDeadlineGeneration = 0;
     _failedTransitionId = NSNotFound;
     self.userInteractionEnabled = NO;
@@ -633,6 +642,8 @@ typedef struct {
 {
   _captureRetained = NO;
   _refreshingRetainedCapture = NO;
+  _endStyleRefreshPending = NO;
+  _endContentRefreshPending = NO;
   // restartSession drops every item's captured style/content without passing
   // through didLoadStyle/didLoadContent, so invalidate here explicitly.
   [self invalidateEndpointGeometry];
@@ -650,11 +661,25 @@ typedef struct {
   // START is the pinned visual origin and is never refreshed: native-stack can
   // keep its host attached while moving or mutating the underlying route. END
   // refresh is explicit, and only an attached END invalidates its descriptor.
+  //
+  // -beginRetainedRefresh (not -restartSession) leaves END's last captured
+  // style/content in place: -isEndpointReadyAtIndex: keeps reporting it ready
+  // on the stale values, so neither the twin (still painting the old pixels)
+  // nor the live view (still under its existing lease, untouched) changes
+  // until the refreshed values land atomically in didLoadStyle:/didLoadContent:.
+  // Nulling them here, like a full restart does, is exactly what used to make
+  // the whole session (including the untouched START endpoint) briefly read as
+  // not-ready and pop every concealed live view back into view.
   RNSharedElementTransitionItem* endItem = [_items objectAtIndex:ITEM_END];
-  if (_refreshRetainedEnd && [endItem refreshForRetainedReactivation]) {
+  BOOL refreshingEnd =
+    _refreshRetainedEnd && [endItem refreshForRetainedReactivation];
+  _endStyleRefreshPending = refreshingEnd;
+  _endContentRefreshPending =
+    refreshingEnd && [self endpointRequiresContentAtIndex:ITEM_END];
+  if (refreshingEnd) {
     RNSharedElementTransitionItem* endAncestor =
       [_items objectAtIndex:ITEM_END_ANCESTOR];
-    [endAncestor restartSession];
+    [endAncestor beginRetainedRefresh];
   }
   [self reloadContentRenderers];
 }
@@ -757,9 +782,17 @@ typedef struct {
 
   for (NSUInteger endpoint = 0; endpoint < 2; endpoint++) {
     NSUInteger itemIndex = endpointIndexes[endpoint];
+    // -isEndpointReadyAtIndex: deliberately keeps reporting END ready on its
+    // stale style/content for the whole refresh window (see
+    // -prepareRetainedReactivation), so it alone can no longer detect a
+    // refresh that never lands. The pending flags close that gap without
+    // touching what's actually displayed.
+    BOOL refreshPending = itemIndex == ITEM_END &&
+      (_endStyleRefreshPending || _endContentRefreshPending);
     if (!configured[endpoint] ||
-        [self isEndpointReadyAtIndex:itemIndex
-                       ancestorIndex:ancestorIndexes[endpoint]]) {
+        ([self isEndpointReadyAtIndex:itemIndex
+                        ancestorIndex:ancestorIndexes[endpoint]] &&
+         !refreshPending)) {
       _captureDeadlines[itemIndex] = 0;
       continue;
     }
@@ -827,10 +860,18 @@ typedef struct {
     RNSharedElementTransitionItem* item = [_items objectAtIndex:index];
     if (item.needsLayout) {
       item.needsLayout = NO;
+      // Compared by identity, not nil-ness: a retained refresh (see
+      // -beginRetainedRefresh) leaves the item's PREVIOUS style in place while
+      // its request is outstanding, so a plain `== nil` check could no longer
+      // tell "already resolved synchronously inside requestStyle:" apart from
+      // "still pending" -- and would drop the request's cancellation handle.
+      // Identity still catches the synchronous case: didLoadStyle: always
+      // assigns a freshly-allocated RNSharedElementStyle.
+      RNSharedElementStyle* previousStyle = item.style;
       RNSharedElementNode* requestedNode = item.node;
       RNSharedElementNodeRequest* request =
         [requestedNode requestStyle:self token:item];
-      if (item.style == nil && item.node == requestedNode) {
+      if (item.style == previousStyle && item.node == requestedNode) {
         _styleRequests[index] = request;
       }
     }
@@ -841,10 +882,12 @@ typedef struct {
     // content, and the flying clone renders blank. Mirror the initial-pass block.
     if (item.needsContent && [self endpointRequiresContentAtIndex:index]) {
       item.needsContent = NO;
+      // Same identity-vs-nil reasoning as the style request above.
+      RNSharedElementContent* previousContent = item.content;
       RNSharedElementNode* requestedNode = item.node;
       RNSharedElementNodeRequest* request =
         [requestedNode requestContent:self token:item];
-      if (item.content == nil && item.node == requestedNode) {
+      if (item.content == previousContent && item.node == requestedNode) {
         _contentRequests[index] = request;
       }
     }
@@ -924,6 +967,7 @@ typedef struct {
   RNSharedElementNodeRequest* pendingRequest = _contentRequests[index];
   if (pendingRequest != nil && pendingRequest != request) return;
   if (pendingRequest == request) _contentRequests[index] = nil;
+  if (index == ITEM_END) _endContentRefreshPending = NO;
   if (![self endpointRequiresContentAtIndex:index]) {
     item.needsContent = item.node != nil && item.content == nil;
     return;
@@ -949,6 +993,7 @@ typedef struct {
   RNSharedElementNodeRequest* pendingRequest = _styleRequests[index];
   if (pendingRequest != nil && pendingRequest != request) return;
   if (pendingRequest == request) _styleRequests[index] = nil;
+  if (index == ITEM_END) _endStyleRefreshPending = NO;
   item.style = style;
   // Both endpoint layouts AND ancestor styles (transform compensation and the
   // visible-ancestor pick) are cache inputs, so an ancestor style refresh
