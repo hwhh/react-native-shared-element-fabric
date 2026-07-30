@@ -264,7 +264,10 @@ typedef struct {
     // mutated per-frame (see -updateStyle). Avoids a per-frame CALayer alloc and,
     // more importantly, the offscreen compositing pass a non-nil mask forces.
     NSDictionary<NSString*, id>* disabledLayerActions = @{
+      @"borderColor": [NSNull null],
+      @"borderWidth": [NSNull null],
       @"bounds": [NSNull null],
+      @"cornerRadius": [NSNull null],
       @"lineCap": [NSNull null],
       @"lineDashPattern": [NSNull null],
       @"lineWidth": [NSNull null],

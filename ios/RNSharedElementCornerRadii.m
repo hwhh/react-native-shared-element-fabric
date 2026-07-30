@@ -17,11 +17,29 @@ static CGFloat RNSharedElementDefaultIfNegativeTo(CGFloat defaultValue, CGFloat 
 static NSArray<NSNumber *> *RNSharedElementDottedPattern;
 static NSArray<NSNumber *> *RNSharedElementDashedPattern;
 
+static BOOL RNSharedElementCornerRadiiEqual(RCTCornerRadii a, RCTCornerRadii b)
+{
+  return a.topLeftHorizontal == b.topLeftHorizontal &&
+    a.topLeftVertical == b.topLeftVertical &&
+    a.topRightHorizontal == b.topRightHorizontal &&
+    a.topRightVertical == b.topRightVertical &&
+    a.bottomLeftHorizontal == b.bottomLeftHorizontal &&
+    a.bottomLeftVertical == b.bottomLeftVertical &&
+    a.bottomRightHorizontal == b.bottomRightHorizontal &&
+    a.bottomRightVertical == b.bottomRightVertical;
+}
+
 @implementation RNSharedElementCornerRadii {
   CGFloat _radii[RADII_COUNT];
   BOOL _invalidated;
   CGRect _cachedBounds;
   RCTCornerRadii _cachedRadii;
+  // Last shadow path applied through -updateShadowPathForLayer:. Keyed on the
+  // raw layer pointer (compared, never dereferenced) so the CGPath is rebuilt
+  // only when the layer, bounds, or resolved radii actually change.
+  void *_shadowPathLayerKey;
+  CGRect _shadowPathBounds;
+  RCTCornerRadii _shadowPathRadii;
 }
 
 + (void)initialize
@@ -118,6 +136,54 @@ static NSArray<NSNumber *> *RNSharedElementDashedPattern;
                              color:(UIColor *)color
                              style:(RCTBorderStyle)style
 {
+  RCTCornerRadii radii = [self radiiForBounds:bounds];
+  CGFloat effectiveWidth = MIN(
+    MAX(0.0f, width),
+    MIN(bounds.size.width, bounds.size.height)
+  );
+  BOOL visible = effectiveWidth > CGFLOAT_EPSILON &&
+    color != nil && CGColorGetAlpha(color.CGColor) > CGFLOAT_EPSILON &&
+    !CGRectIsEmpty(bounds);
+
+  // Uniform solid borders render through plain CALayer border properties: no
+  // rounded-rect CGPath allocation per progress tick. Visual parity: React
+  // Native itself renders a uniform solid border on the endpoint views with
+  // CALayer border rendering, so this route matches the endpoints more
+  // closely than a stroked path; geometrically both draw outer radius R and
+  // inner radius max(0, R - W), and for R < W/2 (hairline radii) the layer
+  // border draws the small outer curve that a zero-radius inset stroke path
+  // would square off. The CSS-vs-iOS z-order caveat behind RCTView's
+  // opaqueness checks does not apply: this layer lives on the renderer's
+  // dedicated foreground border plane in either route. Dashed/dotted styles
+  // and asymmetric per-corner radii keep the exact stroke-path route below.
+  BOOL solid = style == RCTBorderStyleSolid || style == RCTBorderStyleUnset;
+  if (solid && RCTCornerRadiiAreEqualAndSymmetrical(radii)) {
+    if (shapeLayer.path != NULL) shapeLayer.path = nil;
+    if (shapeLayer.lineWidth != 0.0f) shapeLayer.lineWidth = 0.0f;
+    if (shapeLayer.lineDashPattern != nil) shapeLayer.lineDashPattern = nil;
+    CGColorRef clearColor = UIColor.clearColor.CGColor;
+    if (shapeLayer.strokeColor != clearColor) shapeLayer.strokeColor = clearColor;
+    if (shapeLayer.cornerRadius != radii.topLeftHorizontal) {
+      shapeLayer.cornerRadius = radii.topLeftHorizontal;
+    }
+    CGFloat borderWidth = visible ? effectiveWidth : 0.0f;
+    if (shapeLayer.borderWidth != borderWidth) {
+      shapeLayer.borderWidth = borderWidth;
+    }
+    CGColorRef borderColor = visible ? color.CGColor : clearColor;
+    if (shapeLayer.borderColor != borderColor) {
+      shapeLayer.borderColor = borderColor;
+    }
+    return;
+  }
+
+  // Stroke-path route. Reset the layer-border representation first so a route
+  // switch mid-flight (radii interpolating between asymmetric and symmetric)
+  // can never draw both rings at once.
+  if (shapeLayer.borderWidth != 0.0f) shapeLayer.borderWidth = 0.0f;
+  if (shapeLayer.borderColor != NULL) shapeLayer.borderColor = NULL;
+  if (shapeLayer.cornerRadius != 0.0f) shapeLayer.cornerRadius = 0.0f;
+
   switch (style) {
     case RCTBorderStyleDotted:
       if (![shapeLayer.lineDashPattern isEqualToArray:RNSharedElementDottedPattern]) {
@@ -144,13 +210,7 @@ static NSArray<NSNumber *> *RNSharedElementDashedPattern;
       break;
   }
 
-  CGFloat effectiveWidth = MIN(
-    MAX(0.0f, width),
-    MIN(bounds.size.width, bounds.size.height)
-  );
-  if (effectiveWidth <= CGFLOAT_EPSILON ||
-      color == nil || CGColorGetAlpha(color.CGColor) <= CGFLOAT_EPSILON ||
-      CGRectIsEmpty(bounds)) {
+  if (!visible) {
     shapeLayer.path = nil;
     shapeLayer.lineWidth = 0.0f;
     shapeLayer.strokeColor = UIColor.clearColor.CGColor;
@@ -169,7 +229,7 @@ static NSArray<NSNumber *> *RNSharedElementDashedPattern;
   );
   CGRect pathBounds = UIEdgeInsetsInsetRect(bounds, strokeInsets);
   RCTCornerInsets cornerInsets = RCTGetCornerInsets(
-    [self radiiForBounds:bounds],
+    radii,
     strokeInsets
   );
   CGPathRef path = RCTPathCreateWithRoundedRect(
@@ -186,18 +246,33 @@ static NSArray<NSNumber *> *RNSharedElementDashedPattern;
 
 - (void)updateShadowPathForLayer:(CALayer *)layer bounds:(CGRect)bounds
 {
-  RCTCornerRadii radii = [self radiiForBounds:bounds];
-  
   BOOL hasShadow = layer.shadowOpacity * CGColorGetAlpha(layer.shadowColor) > 0;
   if (!hasShadow) {
-    layer.shadowPath = nil;
+    if (layer.shadowPath != NULL) layer.shadowPath = nil;
+    _shadowPathLayerKey = NULL;
     return;
   }
-  
+
+  RCTCornerRadii radii = [self radiiForBounds:bounds];
+  // Skip the CGPath allocation entirely when this exact layer already carries
+  // the path for these bounds and radii — the common case whenever a flight
+  // animates position but not size/radius, and every tick at rest. The
+  // shadowPath != NULL check protects against anything having cleared the
+  // path behind this cache.
+  if (_shadowPathLayerKey == (__bridge void *)layer &&
+      CGRectEqualToRect(_shadowPathBounds, bounds) &&
+      RNSharedElementCornerRadiiEqual(_shadowPathRadii, radii) &&
+      layer.shadowPath != NULL) {
+    return;
+  }
+
   RCTCornerInsets cornerInsets = RCTGetCornerInsets(radii, UIEdgeInsetsZero);
   CGPathRef path = RCTPathCreateWithRoundedRect(bounds, cornerInsets, NULL, NO);
   layer.shadowPath = path;
   CGPathRelease(path);
+  _shadowPathLayerKey = (__bridge void *)layer;
+  _shadowPathBounds = bounds;
+  _shadowPathRadii = radii;
 }
 
 - (RCTCornerRadii)radiiForBounds:(CGRect)bounds;
