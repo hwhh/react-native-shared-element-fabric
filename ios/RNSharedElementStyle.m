@@ -38,7 +38,7 @@ static BOOL RNSharedElementLayerHasShadowRepresentation(CALayer *layer)
     !CGSizeEqualToSize(layer.shadowOffset, CGSizeZero);
 }
 
-static BOOL RNSharedElementUniformRadiusFromMask(
+BOOL RNSharedElementUniformRadiusFromMask(
   CALayer *layer,
   CGFloat *radius)
 {

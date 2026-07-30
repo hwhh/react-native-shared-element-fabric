@@ -20,6 +20,14 @@ typedef struct RNSharedElementColorComponents {
   CGFloat alpha;
 } RNSharedElementColorComponents;
 
+// Detects a CAShapeLayer mask whose path is exactly a uniform-radius rounded
+// rect for its own bounding box, and returns that radius via *radius. Shared
+// with RNSharedElementNode.m, which uses it to size the interior-crop chrome
+// inset around Fabric mask-based clips.
+FOUNDATION_EXPORT BOOL RNSharedElementUniformRadiusFromMask(
+  CALayer *layer,
+  CGFloat *radius);
+
 @interface RNSharedElementStyle : NSObject
 @property (nonatomic, weak) UIView *view;
 @property (nonatomic, assign) CGRect layout;

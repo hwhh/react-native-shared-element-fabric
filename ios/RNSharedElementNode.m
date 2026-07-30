@@ -9,6 +9,7 @@
 #import "RNSharedElementContent.h"
 #import "RNSharedElementRegistry.h"
 #import "RNSharedElementSnapshotGeometry.h"
+#import "RNSharedElementStyle.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 #import <stdlib.h>
@@ -309,7 +310,17 @@ static BOOL RNSharedElementShouldAttemptHierarchyDraw(NSString *viewClassName)
 static UIImage *RNSharedElementHierarchyInteriorCrop(UIImage *image, UIView *view)
 {
   CALayer *layer = view.layer;
-  CGFloat inset = MAX(layer.borderWidth, layer.cornerRadius) + 1.0f;
+  // cornerRadius/borderWidth alone miss Fabric mask-based clips (e.g.
+  // non-uniform per-corner radii applied as a CAShapeLayer mask, common for
+  // top-rounded sheets): without this, the interior crop includes the
+  // masked-off corner chrome and the flat-draw detection below is inert for
+  // those views. RNSharedElementUniformRadiusFromMask leaves maskRadius
+  // untouched (0) for masks it can't characterize as a uniform rounded rect.
+  CGFloat maskRadius = 0.0f;
+  if (layer.mask != nil) {
+    RNSharedElementUniformRadiusFromMask(layer, &maskRadius);
+  }
+  CGFloat inset = MAX(MAX(layer.borderWidth, layer.cornerRadius), maskRadius) + 1.0f;
   CGRect bounds = view.bounds;
   CGRect interior = CGRectInset(bounds, inset, inset);
   if (interior.size.width < 8.0f || interior.size.height < 8.0f) return nil;
