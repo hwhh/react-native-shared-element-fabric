@@ -126,6 +126,10 @@ typedef struct {
   CGRect effectiveEndLayout;
   RNSharedElementGeometryContentEndpoints startContentEndpoints;
   RNSharedElementGeometryContentEndpoints endContentEndpoints;
+  // Raw (unbounded-rect) endpoint corner radii; constant per captured style,
+  // hoisting two per-frame radiiForBounds evaluations out of the hot path.
+  RCTCornerRadii startCornerRadii;
+  RCTCornerRadii endCornerRadii;
 } RNSharedElementEndpointGeometry;
 
 @interface RNSharedElementTransition ()
@@ -1242,6 +1246,14 @@ typedef struct {
     effectiveStartLayout.size,
     effectiveEndLayout.size
   );
+  if (startStyle != nil) {
+    _endpointGeometry.startCornerRadii =
+      [RNSharedElementStyle unboundedCornerRadiiForStyle:startStyle];
+  }
+  if (endStyle != nil) {
+    _endpointGeometry.endCornerRadii =
+      [RNSharedElementStyle unboundedCornerRadiiForStyle:endStyle];
+  }
 
   _endpointGeometry.superviewBounds = parentBounds;
   _endpointGeometry.startStyle = (__bridge void*)startStyle;
@@ -1328,7 +1340,9 @@ typedef struct {
     interpolatedStyle = [RNSharedElementStyle getInterpolatedStyleInto:_interpolatedStyle
                                                                  style1:startStyle
                                                                  style2:endStyle
-                                                               position:_nodePosition];
+                                                               position:_nodePosition
+                                                                 radii1:endpointGeometry->startCornerRadii
+                                                                 radii2:endpointGeometry->endCornerRadii];
     interpolatedClipInsets = [self getInterpolatedClipInsets:interpolatedLayout startClipInsets:startClipInsets startVisibleLayout:startVisibleLayout endClipInsets:endClipInsets endVisibleLayout:endVisibleLayout];
   } else if (startStyle) {
     interpolatedStyle = startStyle;
