@@ -6,6 +6,21 @@ All notable changes to this fork are documented here. This project adheres to
 `0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
+## [0.9.0-rc0-fabric.11] - 2026-07-31
+
+### Fixed
+
+- An idle retained-capture refresh no longer conceals its live endpoint at
+  all. Refreshes reported END ready immediately (so the session would not pop
+  concealed views), which also concealed the live view the instant the session
+  reactivated — and held it for the whole refresh pulse. Measured at ~280-340ms
+  per refresh, twice per screen visit once profile images decode. For that
+  whole window the endpoint's pixels lived in the overlay clone, so any app UI
+  overlapping a shared element (a badge drawn as a sibling of an avatar, say)
+  was covered and then revealed: a visible z-order flip on a settled screen.
+  Concealment is now re-armed only when motion actually begins, so a
+  reactivated flight still conceals for its entire visible motion.
+
 ## [0.9.0-rc0-fabric.10] - 2026-07-31
 
 ### Fixed
