@@ -185,6 +185,22 @@ typedef struct {
   // that never lands, not to drive any visible concealment/geometry.
   BOOL _endStyleRefreshPending;
   BOOL _endContentRefreshPending;
+  // A retained-capture reactivation that refreshes END (see
+  // -prepareRetainedReactivation) starts with stale-but-present content, so
+  // -isEndpointReadyAtIndex: reports END ready immediately -- before the
+  // refreshed capture is even requested, let alone landed. Concealing END on
+  // that immediate readiness would hold its visibility lease for the app's
+  // whole `active=true` window (often hundreds of ms, since nothing else
+  // prompts the app to end that window early) even when nodePosition never
+  // leaves its resting value, i.e. no clone is ever actually flown over it.
+  // END's live view is never stale -- it IS the real on-screen view -- so
+  // showing it instead of the twin is pixel-identical for as long as
+  // nodePosition stays put. -setNodePosition: disarms this the instant real
+  // motion begins and resynchronizes concealment before the new geometry
+  // composites, so a genuine reactivated flight stays concealed for its
+  // entire visible motion exactly as before this flag existed.
+  BOOL _endRefreshMotionless;
+  CGFloat _endRefreshBaselineNodePosition;
   NSUInteger _captureDeadlineGeneration;
   NSInteger _failedTransitionId;
   BOOL _startNodeConfigured;
@@ -227,6 +243,8 @@ typedef struct {
     _refreshingRetainedCapture = NO;
     _endStyleRefreshPending = NO;
     _endContentRefreshPending = NO;
+    _endRefreshMotionless = NO;
+    _endRefreshBaselineNodePosition = 0.0f;
     _captureDeadlineGeneration = 0;
     _failedTransitionId = NSNotFound;
     self.userInteractionEnabled = NO;
@@ -461,6 +479,15 @@ typedef struct {
   CGFloat sanitizedPosition = (CGFloat)RNSharedElementSanitizeNodePosition((double)nodePosition);
   if (_nodePosition != sanitizedPosition) {
     _nodePosition = sanitizedPosition;
+    if (_endRefreshMotionless && sanitizedPosition != _endRefreshBaselineNodePosition) {
+      // Real motion just started: disarm the early-reveal deferral and
+      // re-run the normal concealment computation BEFORE -updateStyle
+      // applies the moved geometry below, so the two land in the same
+      // synchronous pass/CATransaction. No composited frame can show the
+      // new (moved) geometry with END's live view still uncovered.
+      _endRefreshMotionless = NO;
+      [self updateNodeVisibility];
+    }
     [self updateStyle];
   }
 }
@@ -532,6 +559,10 @@ typedef struct {
       [self isSessionReady];
     [self cancelCaptureTracking];
     [self restoreEndpoints];
+    // Natural end of any refresh window this session was in (canRetain==YES
+    // takes the early-return below discardCapturedSession, which would
+    // otherwise clear this).
+    _endRefreshMotionless = NO;
     if (canRetain) {
       _captureRetained = YES;
       _refreshingRetainedCapture = NO;
@@ -621,6 +652,12 @@ typedef struct {
     BOOL hidden = _active && rendererReady && endpointReady;
     if (item == startItem && !_concealStart) hidden = NO;
     if (item == endItem && !_concealEnd) hidden = NO;
+    // See _endRefreshMotionless's declaration: a retained refresh that
+    // hasn't moved off its resting nodePosition yet has nothing for a clone
+    // to visibly occupy, so END's real (never-stale) live view stands in for
+    // the twin instead of paying a multi-frame concealment window for no
+    // visible benefit.
+    if (item == endItem && _endRefreshMotionless) hidden = NO;
     if (hidden && (_animation == RNSharedElementAnimationFadeIn) && [item.name isEqualToString:@"startNode"]) hidden = NO;
     if (hidden && (_animation == RNSharedElementAnimationFadeOut) && [item.name isEqualToString:@"endNode"]) hidden = NO;
     item.hidden = hidden;
@@ -644,6 +681,7 @@ typedef struct {
   _refreshingRetainedCapture = NO;
   _endStyleRefreshPending = NO;
   _endContentRefreshPending = NO;
+  _endRefreshMotionless = NO;
   // restartSession drops every item's captured style/content without passing
   // through didLoadStyle/didLoadContent, so invalidate here explicitly.
   [self invalidateEndpointGeometry];
@@ -676,6 +714,12 @@ typedef struct {
   _endStyleRefreshPending = refreshingEnd;
   _endContentRefreshPending =
     refreshingEnd && [self endpointRequiresContentAtIndex:ITEM_END];
+  // Armed only for an actual refresh: with nothing to refresh, END's
+  // captured style/content are already current, so the existing immediate
+  // concealment is already the minimal correct window -- there is no
+  // artificially extended lease to defer here. See _endRefreshMotionless.
+  _endRefreshMotionless = refreshingEnd;
+  _endRefreshBaselineNodePosition = _nodePosition;
   if (refreshingEnd) {
     RNSharedElementTransitionItem* endAncestor =
       [_items objectAtIndex:ITEM_END_ANCESTOR];
