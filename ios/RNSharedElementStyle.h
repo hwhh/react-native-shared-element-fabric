@@ -9,6 +9,25 @@
 #import <UIKit/UIKit.h>
 #import "RNSharedElementCornerRadii.h"
 
+// Pre-extracted RGBA components of one style color. Extraction via
+// -getRed:green:blue:alpha: happens once per color OBJECT (styles are
+// immutable endpoint captures; the interpolation target only re-extracts
+// after an actual color change), never per progress frame.
+typedef struct RNSharedElementColorComponents {
+  CGFloat red;
+  CGFloat green;
+  CGFloat blue;
+  CGFloat alpha;
+} RNSharedElementColorComponents;
+
+// Detects a CAShapeLayer mask whose path is exactly a uniform-radius rounded
+// rect for its own bounding box, and returns that radius via *radius. Shared
+// with RNSharedElementNode.m, which uses it to size the interior-crop chrome
+// inset around Fabric mask-based clips.
+FOUNDATION_EXPORT BOOL RNSharedElementUniformRadiusFromMask(
+  CALayer *layer,
+  CGFloat *radius);
+
 @interface RNSharedElementStyle : NSObject
 @property (nonatomic, weak) UIView *view;
 @property (nonatomic, assign) CGRect layout;
@@ -37,7 +56,19 @@
                                              style1:(RNSharedElementStyle*)style1
                                              style2:(RNSharedElementStyle*)style2
                                            position:(CGFloat)position;
+// Variant used by the transition's flight-constant endpoint cache: the two
+// endpoint corner radii (evaluated against an effectively-unbounded rect, so
+// the raw configured radii) are constant for a whole flight and are hoisted
+// out of the per-frame path by the caller.
++ (RNSharedElementStyle*) getInterpolatedStyleInto:(RNSharedElementStyle*)result
+                                             style1:(RNSharedElementStyle*)style1
+                                             style2:(RNSharedElementStyle*)style2
+                                           position:(CGFloat)position
+                                             radii1:(RCTCornerRadii)radii1
+                                             radii2:(RCTCornerRadii)radii2;
 + (RNSharedElementStyle*) getInterpolatedStyle:(RNSharedElementStyle*)style1 style2:(RNSharedElementStyle*)style2 position:(CGFloat) position;
+// The raw configured corner radii, unscaled by any concrete bounds.
++ (RCTCornerRadii) unboundedCornerRadiiForStyle:(RNSharedElementStyle*)style;
 
 @end
 

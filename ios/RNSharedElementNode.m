@@ -9,6 +9,7 @@
 #import "RNSharedElementContent.h"
 #import "RNSharedElementRegistry.h"
 #import "RNSharedElementSnapshotGeometry.h"
+#import "RNSharedElementStyle.h"
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 #import <stdlib.h>
@@ -22,9 +23,15 @@
 - (instancetype)initWithView:(UIView*) view hasChildImageView:(BOOL)hasChildImageView;
 @end
 
+// Acquire returns an opaque owner token (currently the visibility-lease
+// generation at acquire time); release must present that same token. A
+// stale token — minted before a Fabric recycle/invalidate bumped the
+// generation — is a no-op on release, so a late release from a node that
+// no longer owns the current lease cannot un-hide a view a DIFFERENT node
+// has legitimately leased since the recycle.
 @protocol RNSharedElementVisibilityLeasing <NSObject>
-- (void)rnse_acquireVisibilityLease;
-- (void)rnse_releaseVisibilityLease;
+- (id)rnse_acquireVisibilityLease;
+- (void)rnse_releaseVisibilityLease:(id)token;
 - (CGFloat)rnse_requestedOpacity;
 @end
 
@@ -68,9 +75,16 @@
   
   __weak UIView* _sourceView;
   RNSharedElementNodeResolvedSource* _resolvedSource;
+  // The exact UIImageView instance the "image" KVO observer is currently
+  // registered on. contentView (and the descendant image-view lookup inside
+  // it) walks the LIVE view hierarchy and can resolve to a different object
+  // across calls (e.g. an ImageBackground-style inner image remounting), so
+  // removal must target this stored reference, never a freshly recomputed one.
+  __weak UIView* _observedContentView;
   __weak UIView* _leasedView;
   BOOL _leasedViewWasHidden;
   CGFloat _leasedViewOpacity;
+  id _leaseToken;
   NSDictionary<NSString*, id>* _styleConfig;
 }
 
@@ -233,6 +247,100 @@ static NSMutableSet<NSString *> *RNSharedElementHierarchyDrawBlankClasses(void)
   return classes;
 }
 
+// Provisional per-class count of blank hierarchy-draw observations. A single
+// flat draw is cheap to hit legitimately (e.g. a still-loading thumbnail's
+// placeholder frame is genuinely blank, not a Fabric replay failure), so
+// poisoning the class on that alone degrades every later, otherwise-fine
+// capture of the same class. Two independent observations are required
+// before a class is cached into RNSharedElementHierarchyDrawBlankClasses.
+// Main-thread only.
+static NSCountedSet<NSString *> *RNSharedElementHierarchyBlankObservationCounts(void)
+{
+  static NSCountedSet<NSString *> *counts;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    counts = [[NSCountedSet alloc] init];
+  });
+  return counts;
+}
+
+#define RNSE_HIERARCHY_BLANK_POISON_THRESHOLD 2
+
+// Every Nth capture of an already-poisoned class re-attempts the real
+// hierarchy draw instead of going straight past it, so a class poisoned by a
+// transient state (e.g. only ever captured while a placeholder was showing)
+// can prove itself fixed and be un-poisoned. The other (N-1)/N captures keep
+// skipping the draw entirely — that skip is the whole point of the cache.
+#define RNSE_HIERARCHY_BLANK_RETRY_INTERVAL 8
+
+static NSMutableDictionary<NSString *, NSNumber *> *RNSharedElementHierarchyBlankRetryCounters(void)
+{
+  static NSMutableDictionary<NSString *, NSNumber *> *counters;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    counters = [[NSMutableDictionary alloc] init];
+  });
+  return counters;
+}
+
+// Whether this capture should attempt the real hierarchy draw. Unpoisoned
+// classes always do; a poisoned class only retries on every Nth capture, so
+// the class can self-heal (see the successful-draw branch below) without
+// losing most of the caching benefit.
+static BOOL RNSharedElementShouldAttemptHierarchyDraw(NSString *viewClassName)
+{
+  if (![RNSharedElementHierarchyDrawBlankClasses() containsObject:viewClassName]) {
+    return YES;
+  }
+  NSMutableDictionary<NSString *, NSNumber *> *counters =
+    RNSharedElementHierarchyBlankRetryCounters();
+  NSUInteger attempt = counters[viewClassName].unsignedIntegerValue + 1;
+  counters[viewClassName] = @(attempt);
+  return (attempt % RNSE_HIERARCHY_BLANK_RETRY_INTERVAL) == 0;
+}
+
+/**
+ * The interior of a drawn hierarchy image, past the root's own chrome. Root
+ * background, border ring, and corner anti-aliasing all survive a hierarchy
+ * draw whose DESCENDANTS silently failed to replay, so only pixels inside
+ * this region can prove that child content was actually captured. Returns nil
+ * when the interior is too small to judge (then the whole-image analysis is
+ * the only available evidence).
+ */
+static UIImage *RNSharedElementHierarchyInteriorCrop(UIImage *image, UIView *view)
+{
+  CALayer *layer = view.layer;
+  // cornerRadius/borderWidth alone miss Fabric mask-based clips (e.g.
+  // non-uniform per-corner radii applied as a CAShapeLayer mask, common for
+  // top-rounded sheets): without this, the interior crop includes the
+  // masked-off corner chrome and the flat-draw detection below is inert for
+  // those views. RNSharedElementUniformRadiusFromMask leaves maskRadius
+  // untouched (0) for masks it can't characterize as a uniform rounded rect.
+  CGFloat maskRadius = 0.0f;
+  if (layer.mask != nil) {
+    RNSharedElementUniformRadiusFromMask(layer, &maskRadius);
+  }
+  CGFloat inset = MAX(MAX(layer.borderWidth, layer.cornerRadius), maskRadius) + 1.0f;
+  CGRect bounds = view.bounds;
+  CGRect interior = CGRectInset(bounds, inset, inset);
+  if (interior.size.width < 8.0f || interior.size.height < 8.0f) return nil;
+  CGImageRef source = image.CGImage;
+  if (source == nil) return nil;
+  CGFloat scaleX = (CGFloat)CGImageGetWidth(source) / MAX(bounds.size.width, 1.0f);
+  CGFloat scaleY = (CGFloat)CGImageGetHeight(source) / MAX(bounds.size.height, 1.0f);
+  CGRect pixelRect = CGRectMake(
+    (interior.origin.x - bounds.origin.x) * scaleX,
+    (interior.origin.y - bounds.origin.y) * scaleY,
+    interior.size.width * scaleX,
+    interior.size.height * scaleY
+  );
+  CGImageRef crop = CGImageCreateWithImageInRect(source, pixelRect);
+  if (crop == nil) return nil;
+  UIImage *result = [UIImage imageWithCGImage:crop];
+  CGImageRelease(crop);
+  return result;
+}
+
 static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
 {
   // UIKit's lightweight render-server replicant is safe for ordinary native
@@ -266,8 +374,7 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
     view.subviews.count > 0 || view.layer.sublayers.count > 0;
   UIImage *image = nil;
   BOOL needsModelLayerFallback = YES;
-  if (![RNSharedElementHierarchyDrawBlankClasses()
-        containsObject:viewClassName]) {
+  if (RNSharedElementShouldAttemptHierarchyDraw(viewClassName)) {
     __block BOOL complete = NO;
     image = [renderer imageWithActions:^(
       UIGraphicsImageRendererContext * _Nonnull rendererContext
@@ -281,6 +388,50 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
       RNSharedElementAnalyzeHierarchyPixels(
         image, &hasVisiblePixel, &hasContentVariation);
     }
+    // A flat Fabric replay of a chromed container (background + border +
+    // rounded corners, children missing) still passes the whole-image checks:
+    // the chrome is visible and its ring-vs-fill delta reads as variation.
+    // Re-judge variation on the interior, where only descendant pixels can
+    // appear.
+    if (hasVisiblePixel && hasContentVariation && requiresContentVariation &&
+        image != nil) {
+      UIImage *interior = RNSharedElementHierarchyInteriorCrop(image, view);
+      if (interior != nil) {
+        BOOL interiorVisible = NO;
+        BOOL interiorVariation = NO;
+        RNSharedElementAnalyzeHierarchyPixels(
+          interior, &interiorVisible, &interiorVariation);
+        // An interior with no DETECTED variation is ambiguous: it's either a
+        // genuine flat Fabric replay (children missing) or a successful draw
+        // whose real content is low-contrast, under the sampler's per-channel
+        // delta threshold. Discarding every such successful draw for the
+        // lossy model-layer walk loses real (if subtle) content. Render the
+        // model-layer candidate and compare interiors; only defer to it when
+        // it demonstrably shows MORE — content the hierarchy draw's interior
+        // does not. A tie (the fallback is no better) keeps the hierarchy
+        // draw, which alone captures render-server-only effects the
+        // model-layer walk cannot reproduce.
+        if (!interiorVariation) {
+          UIImage *fallbackCandidate = [renderer imageWithActions:^(
+            UIGraphicsImageRendererContext * _Nonnull rendererContext
+          ) {
+            RNSharedElementRenderLayerWithoutRootOpacity(
+              view.layer, rendererContext.CGContext);
+          }];
+          UIImage *fallbackInterior = fallbackCandidate != nil
+            ? RNSharedElementHierarchyInteriorCrop(fallbackCandidate, view)
+            : nil;
+          BOOL fallbackInteriorVariation = NO;
+          if (fallbackInterior != nil) {
+            BOOL fallbackInteriorVisible = NO;
+            RNSharedElementAnalyzeHierarchyPixels(
+              fallbackInterior, &fallbackInteriorVisible,
+              &fallbackInteriorVariation);
+          }
+          if (fallbackInteriorVariation) hasContentVariation = NO;
+        }
+      }
+    }
     needsModelLayerFallback =
       !complete || image == nil || !hasVisiblePixel ||
       (requiresContentVariation && !hasContentVariation);
@@ -289,9 +440,31 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
     // Fabric replay-failure signature. A legitimately uniform scene (solid
     // loading screen: visible but flat) and a transient !complete (not yet in
     // a window) must not permanently poison a class whose hierarchy draw
-    // normally works.
+    // normally works. Even that signature only poisons after a SECOND
+    // independent observation — see RNSharedElementHierarchyBlankObservationCounts.
     if (complete && requiresContentVariation && !hasVisiblePixel) {
-      [RNSharedElementHierarchyDrawBlankClasses() addObject:viewClassName];
+      NSCountedSet<NSString *> *blankCounts =
+        RNSharedElementHierarchyBlankObservationCounts();
+      [blankCounts addObject:viewClassName];
+      if ([blankCounts countForObject:viewClassName] >=
+          RNSE_HIERARCHY_BLANK_POISON_THRESHOLD) {
+        [RNSharedElementHierarchyDrawBlankClasses() addObject:viewClassName];
+      }
+    } else if (complete && !needsModelLayerFallback) {
+      // A successful hierarchy draw disproves the replay-failure signature
+      // for this class (whether freshly observed or via the periodic retry
+      // above) — forget any poisoned/provisional state so future captures
+      // stop paying, or re-incurring, the model-layer fallback cost.
+      [RNSharedElementHierarchyDrawBlankClasses() removeObject:viewClassName];
+      // NSCountedSet has no "remove all occurrences" API: removeObject:
+      // only decrements its per-object count by one, so drain it explicitly.
+      NSCountedSet<NSString *> *blankObservationCounts =
+        RNSharedElementHierarchyBlankObservationCounts();
+      while ([blankObservationCounts countForObject:viewClassName] > 0) {
+        [blankObservationCounts removeObject:viewClassName];
+      }
+      [RNSharedElementHierarchyBlankRetryCounters()
+        removeObjectForKey:viewClassName];
     }
   }
   if (needsModelLayerFallback) {
@@ -412,12 +585,25 @@ static CGFloat RNSharedElementCaptureScale(CGRect bounds, CGFloat preferredScale
 // Snapshot endpoints are frequently magnified in flight (a list card growing
 // into a detail hero). At native scale that start-sized raster is upscaled the
 // whole flight and the clone flies visibly soft, snapping sharp only at
-// hand-off. Supersample small endpoints so a ~2x growth still lands crisp;
+// hand-off. Supersample SMALL endpoints so a ~2x growth still lands crisp;
 // large endpoints keep native scale, and the absolute budget clamp above is
 // always respected. Hierarchy/backdrop captures never magnify and must not
-// pay for headroom, so they keep RNSharedElementCaptureScale.
+// pay for headroom, so they keep RNSharedElementCaptureScale (checked: that
+// path only clamps DOWN to the pixel budget and grants no headroom).
+//
+// Headroom is granted by POINT AREA, tapering to none for card-sized sources:
+// full 2x below ~128x128pt (title/amount runs, chips, avatars — the elements
+// that really magnify ~2x in flights), none at/above ~200x200pt. Tradeoff:
+// a mid/large endpoint that genuinely magnifies flies slightly softer than
+// with unconditional 2x headroom, but a 378x113pt list card no longer rasters
+// at scale 6 (2268x677 — 4x the pixels and capture cost of native scale 3)
+// for a flight that barely magnifies it. The absolute headroom pixel budget
+// remains as a secondary clamp, and headroom can never exceed 2x the
+// preferred (device) scale.
 #define RNSE_CAPTURE_GROWTH_HEADROOM 2.0
 #define RNSE_CAPTURE_HEADROOM_MAX_PIXELS (RNSE_MAX_CAPTURE_PIXELS / 2.0)
+#define RNSE_CAPTURE_HEADROOM_FULL_AREA 16384.0
+#define RNSE_CAPTURE_HEADROOM_ZERO_AREA 40000.0
 
 static CGFloat RNSharedElementSnapshotCaptureScale(
   CGRect bounds,
@@ -427,10 +613,20 @@ static CGFloat RNSharedElementSnapshotCaptureScale(
   CGFloat pointPixels = MAX(0.0f, bounds.size.width) *
     MAX(0.0f, bounds.size.height);
   if (pointPixels <= 0.0f || baseScale <= 0.0f) return baseScale;
-  // Partial grant, mirroring Android's fitSnapshot: when the full 2x
+  // Area taper: 1.0 (full headroom) at/below FULL_AREA, 0.0 (no headroom)
+  // at/above ZERO_AREA, linear in between.
+  double taper = (RNSE_CAPTURE_HEADROOM_ZERO_AREA - (double)pointPixels) /
+    (RNSE_CAPTURE_HEADROOM_ZERO_AREA - RNSE_CAPTURE_HEADROOM_FULL_AREA);
+  taper = MAX(0.0, MIN(1.0, taper));
+  double headroomFactor = 1.0 + ((RNSE_CAPTURE_GROWTH_HEADROOM - 1.0) * taper);
+  double headroomScale = baseScale * headroomFactor;
+  headroomScale = MIN(
+    headroomScale,
+    RNSE_CAPTURE_GROWTH_HEADROOM * (double)preferredScale
+  );
+  // Partial grant, mirroring Android's fitSnapshot: when the tapered
   // supersample would exceed the headroom budget, keep as much headroom as
-  // fits instead of dropping to none — mid-size endpoints still land crisper.
-  double headroomScale = baseScale * RNSE_CAPTURE_GROWTH_HEADROOM;
+  // fits instead of dropping to none.
   double headroomPixels = pointPixels * headroomScale * headroomScale;
   if (headroomPixels > RNSE_CAPTURE_HEADROOM_MAX_PIXELS) {
     headroomScale = sqrt(RNSE_CAPTURE_HEADROOM_MAX_PIXELS / pointPixels);
@@ -492,6 +688,7 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
     _leasedView = nil;
     _leasedViewWasHidden = NO;
     _leasedViewOpacity = 1.0f;
+    _leaseToken = nil;
     _styleConfig = [styleConfig copy];
     _resolvedSource = [RNSharedElementNodeResolvedSource sourceWithView:nil];
     [self updateResolvedSource:YES];
@@ -529,15 +726,23 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
   if (_resolvedSource.view != nil && _resolvedSource.view != resolvedSource.view) {
     [self removeStyleObservers: _resolvedSource.view];
   }
-  if (_resolvedSource.contentView != nil && _resolvedSource.contentView != resolvedSource.contentView) {
-    [self removeContentObservers: _resolvedSource.contentView];
+  // Resolve the image view the NEW contentView would observe and compare it
+  // against the instance we actually hold an observer on (_observedContentView),
+  // not against the recomputed old/new contentView objects themselves — those
+  // can both change identity across calls without _observedContentView ever
+  // having been updated, which is exactly the stale-removal hazard here.
+  UIView* nextObservedContentView = resolvedSource.contentView != nil
+    ? [RNSharedElementContent imageViewFromView:resolvedSource.contentView]
+    : nil;
+  if (_observedContentView != nil && _observedContentView != nextObservedContentView) {
+    [self removeContentObservers];
   }
-  
+
   // Add new observers
   if (resolvedSource.view != nil && _resolvedSource.view != resolvedSource.view) {
     [self addStyleObservers:resolvedSource.view];
   }
-  if (resolvedSource.contentView != nil && _resolvedSource.contentView != resolvedSource.contentView) {
+  if (nextObservedContentView != nil && _observedContentView != nextObservedContentView) {
     [self addContentObservers:resolvedSource.contentView];
   }
   
@@ -573,27 +778,36 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
   if (![self isExactSourceAttached]) return;
   UIView* visibilityView = [self visibilityView];
   if (_leasedView == visibilityView) return;
+  // A resolved-source swap while already concealed (Fabric view-flattening
+  // re-parenting the node mid-capture, or an on-demand rearm) reveals the
+  // previous view and conceals the new one. Both mutations land in one
+  // disabled-actions transaction so they always composite in the same frame:
+  // two independently-committed transactions could otherwise interleave with
+  // an unrelated commit and let a frame show neither, or both, views.
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
   [self releaseVisibilityLease];
-  if (visibilityView == nil) return;
-  _leasedView = visibilityView;
-  _leasedViewWasHidden = visibilityView.hidden;
-  _leasedViewOpacity = visibilityView.layer.opacity;
-  if ([visibilityView respondsToSelector:@selector(rnse_acquireVisibilityLease)]) {
-    [(id<RNSharedElementVisibilityLeasing>)visibilityView rnse_acquireVisibilityLease];
-  } else {
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    visibilityView.hidden = YES;
-    visibilityView.layer.opacity = 0.0f;
-    [CATransaction commit];
+  if (visibilityView != nil) {
+    _leasedView = visibilityView;
+    _leasedViewWasHidden = visibilityView.hidden;
+    _leasedViewOpacity = visibilityView.layer.opacity;
+    if ([visibilityView respondsToSelector:@selector(rnse_acquireVisibilityLease)]) {
+      _leaseToken =
+        [(id<RNSharedElementVisibilityLeasing>)visibilityView rnse_acquireVisibilityLease];
+    } else {
+      visibilityView.hidden = YES;
+      visibilityView.layer.opacity = 0.0f;
+    }
   }
+  [CATransaction commit];
 }
 
 - (void)releaseVisibilityLease
 {
   UIView* leasedView = _leasedView;
-  if ([leasedView respondsToSelector:@selector(rnse_releaseVisibilityLease)]) {
-    [(id<RNSharedElementVisibilityLeasing>)leasedView rnse_releaseVisibilityLease];
+  id leaseToken = _leaseToken;
+  if ([leasedView respondsToSelector:@selector(rnse_releaseVisibilityLease:)]) {
+    [(id<RNSharedElementVisibilityLeasing>)leasedView rnse_releaseVisibilityLease:leaseToken];
   } else if (leasedView != nil) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -604,6 +818,7 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
   _leasedView = nil;
   _leasedViewWasHidden = NO;
   _leasedViewOpacity = 1.0f;
+  _leaseToken = nil;
 }
 
 + (RNSharedElementNodeResolvedSource*) resolveSource:(UIView*) view
@@ -680,18 +895,25 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
 
 - (void) addContentObservers:(UIView*)view
 {
-  if ([RNSharedElementContent isKindOfImageView:view]) {
-    UIImageView* imageView = [RNSharedElementContent imageViewFromView:view];
-    [imageView addObserver:self forKeyPath:@"image" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:nil];
-  }
+  if (![RNSharedElementContent isKindOfImageView:view]) return;
+  UIImageView* imageView = [RNSharedElementContent imageViewFromView:view];
+  if (imageView == nil) return;
+  [imageView addObserver:self forKeyPath:@"image" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:nil];
+  // Record the exact instance that was just observed. removeContentObservers
+  // MUST remove from this same reference, never from a freshly recomputed
+  // contentView/imageViewFromView lookup (see the ivar comment) — that
+  // recomputation can silently resolve to a different, unobserved object
+  // (e.g. after an ImageBackground-style inner image remounts), and
+  // removeObserver:forKeyPath: on the wrong object is an NSRangeException.
+  _observedContentView = imageView;
 }
 
-- (void) removeContentObservers:(UIView*)view
+- (void) removeContentObservers
 {
-  if ([RNSharedElementContent isKindOfImageView:view]) {
-    UIImageView* imageView = [RNSharedElementContent imageViewFromView:view];
-    [imageView removeObserver:self forKeyPath:@"image"];
-  }
+  UIView* observedView = _observedContentView;
+  _observedContentView = nil;
+  if (observedView == nil) return;
+  [observedView removeObserver:self forKeyPath:@"image"];
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
@@ -873,6 +1095,17 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
     // its chrome is already baked into the bitmap.
     CALayer* layer = view.layer;
     BOOL capturesChildLayers = RNSharedElementCanCaptureChildLayers(view);
+    if (!capturesChildLayers && RNSharedElementIsReactContainer(view) &&
+        (view.subviews.count > 0 || layer.sublayers.count > 0)) {
+      // A Fabric container that cannot separate its child layers may also not
+      // replay them through renderInContext: the committed model tree under it
+      // can be missing descendant content entirely (observed: a chromed card
+      // whose capture came back as bare background + border). The guarded
+      // hierarchy draw renders what is actually on screen, detects a flat
+      // draw via the interior-variation check, and itself falls back to the
+      // model-layer walk — so the worst case is exactly this branch's output.
+      content = RNSharedElementCaptureHierarchy(view);
+    } else {
     UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
     format.opaque = NO;
     // Four million ARGB pixels is a 16 MiB immutable endpoint. Preserve native
@@ -902,8 +1135,9 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
       insets:UIEdgeInsetsZero
       includesChrome:!capturesChildLayers
       opaque:!capturesChildLayers && RNSharedElementHasOpaqueFill(view)];
+    }
   }
-  
+
   // If the content could not be obtained, then try again later
   if (content == nil || content.data == nil) {
     return [self updateRetryLoop];

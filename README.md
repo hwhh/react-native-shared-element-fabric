@@ -113,6 +113,7 @@ The native view is described by a codegen spec. The relevant `package.json` fiel
       "componentProvider": {
         "RNSharedElementHost": "RNSharedElementHostComponentView",
         "RNSharedElementTransition": "RNSharedElementTransitionComponentView",
+        "RNSharedElementProgressHub": "RNSharedElementProgressHubComponentView",
       },
     },
   },
@@ -187,6 +188,42 @@ package, which does not own the deterministic native-stack handoff described her
 - **Driver-neutral rendering.** The root export retains RN Animated native-driver support;
   `@hwhh/react-native-shared-element/reanimated` maps a Reanimated 4 shared value onto the same
   native engine.
+- **Single-clock progress fan-out (iOS).** By default every transition plane is its own
+  animated component, so a 6-plane session costs 6 Fabric commits per frame. The
+  `RNSharedElementProgressHub` component collapses that to ONE commit per frame: mount one
+  hidden hub per session and let every plane take its per-frame progress natively from it.
+  From `@hwhh/react-native-shared-element/reanimated`:
+
+  ```jsx
+  import {
+    SharedElementProgressHub,
+    ReanimatedSharedElementTransition,
+  } from "@hwhh/react-native-shared-element/reanimated";
+
+  // One hub for the session — the ONLY per-frame animated component:
+  <SharedElementProgressHub hubId={`expand:${sessionId}`} progress={progress} />
+
+  // Each plane joins the hub instead of animating its own nodePosition.
+  // Keep passing `progress`: Android, web, and binaries built before hub
+  // support automatically fall back to the per-plane path.
+  <ReanimatedSharedElementTransition
+    hubId={`expand:${sessionId}`}
+    progress={progress}
+    start={...}
+    end={...}
+  />
+  ```
+
+  Contract: the hub and its planes must live in the same window; `hubId` must be unique
+  per concurrent session and stable for the lifetime of a mounted plane (switching between
+  hub and per-plane progress remounts the native view). While a plane is hub-driven its
+  `nodePosition` prop is ignored natively. Registration is window-scoped and weak; a plane
+  that mounts a frame late adopts the hub's last published position immediately. The raw
+  host component is exported from the root as `RNSharedElementProgressHubView` for custom
+  progress drivers. Requires a native rebuild (pod install regenerates
+  `RNSharedElementSpec`, which now includes the hub component and the transition's `hubId`
+  prop); Android currently accepts and ignores `hubId` (per-plane progress remains the
+  Android path).
 - **Build settings.** The iOS deployment target is **16.4** and C++ is **C++20**, matching
   Expo SDK 57 / React Native 0.86.
 - **Fabric-only package.** Paper managers and build fallbacks are not part of the

@@ -1,6 +1,6 @@
 {
   "name": "@hwhh/react-native-shared-element",
-  "version": "0.9.0-rc0-fabric.8",
+  "version": "0.9.0-rc0-fabric.11",
   "description": "Native shared element transition primitives for react-native 💫 (New-Architecture / Fabric fork)",
   "main": "build/index.js",
   "types": "build/index.d.ts",
@@ -111,7 +111,8 @@
     "ios": {
       "componentProvider": {
         "RNSharedElementHost": "RNSharedElementHostComponentView",
-        "RNSharedElementTransition": "RNSharedElementTransitionComponentView"
+        "RNSharedElementTransition": "RNSharedElementTransitionComponentView",
+        "RNSharedElementProgressHub": "RNSharedElementProgressHubComponentView"
       }
     }
   }

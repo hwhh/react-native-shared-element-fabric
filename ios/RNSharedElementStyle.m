@@ -38,7 +38,7 @@ static BOOL RNSharedElementLayerHasShadowRepresentation(CALayer *layer)
     !CGSizeEqualToSize(layer.shadowOffset, CGSizeZero);
 }
 
-static BOOL RNSharedElementUniformRadiusFromMask(
+BOOL RNSharedElementUniformRadiusFromMask(
   CALayer *layer,
   CGFloat *radius)
 {
@@ -115,7 +115,22 @@ static RNSharedElementCornerRadii *RNSharedElementLayerCornerRadii(
 - (void)applyStyleConfig:(NSDictionary<NSString*, id>*)config;
 @end
 
-@implementation RNSharedElementStyle
+// Cache slots for the three interpolated colors.
+typedef enum {
+  RNSharedElementColorSlotBackground = 0,
+  RNSharedElementColorSlotBorder = 1,
+  RNSharedElementColorSlotShadow = 2,
+  RNSharedElementColorSlotCount = 3
+} RNSharedElementColorSlot;
+
+@implementation RNSharedElementStyle {
+  // Per-slot RGBA extraction cache, keyed on the color OBJECT pointer. Endpoint
+  // styles never reassign their colors after capture, and the interpolation
+  // target's cache is written in lockstep with (or invalidated on) every
+  // assignment below, so a pointer hit can never describe a different color.
+  RNSharedElementColorComponents _slotComponents[RNSharedElementColorSlotCount];
+  void* _slotColorKey[RNSharedElementColorSlotCount];
+}
 
 - (instancetype)init
 {
@@ -335,32 +350,186 @@ static RNSharedElementCornerRadii *RNSharedElementLayerCornerRadii(
   return [UIColor colorWithRed:red green:green blue:blue alpha:alpha];
 }
 
+static UIColor* RNSharedElementColorForSlot(
+  RNSharedElementStyle* style,
+  RNSharedElementColorSlot slot)
+{
+  switch (slot) {
+    case RNSharedElementColorSlotBackground: return style.backgroundColor;
+    case RNSharedElementColorSlotBorder: return style.borderColor;
+    default: return style.shadowColor;
+  }
+}
+
+static void RNSharedElementSetColorForSlot(
+  RNSharedElementStyle* style,
+  RNSharedElementColorSlot slot,
+  UIColor* color)
+{
+  switch (slot) {
+    case RNSharedElementColorSlotBackground: style.backgroundColor = color; break;
+    case RNSharedElementColorSlotBorder: style.borderColor = color; break;
+    default: style.shadowColor = color; break;
+  }
+}
+
+static RNSharedElementColorComponents RNSharedElementComponentsForSlot(
+  RNSharedElementStyle* style,
+  RNSharedElementColorSlot slot,
+  UIColor* color)
+{
+  if (style->_slotColorKey[slot] == (__bridge void*)color) {
+    return style->_slotComponents[slot];
+  }
+  RNSharedElementColorComponents components = (RNSharedElementColorComponents){0, 0, 0, 0};
+  if (color != nil) {
+    [color getRed:&components.red
+            green:&components.green
+             blue:&components.blue
+            alpha:&components.alpha];
+  }
+  style->_slotComponents[slot] = components;
+  style->_slotColorKey[slot] = (__bridge void*)color;
+  return components;
+}
+
+static BOOL RNSharedElementComponentsEqual(
+  RNSharedElementColorComponents a,
+  RNSharedElementColorComponents b)
+{
+  return a.red == b.red && a.green == b.green &&
+    a.blue == b.blue && a.alpha == b.alpha;
+}
+
+// Mirrors +getInterpolatedColor:'s mixing rules — including the alpha-0 RGB
+// snap that avoids fading through black — on pre-extracted components.
+static RNSharedElementColorComponents RNSharedElementMixComponents(
+  RNSharedElementColorComponents c1,
+  RNSharedElementColorComponents c2,
+  CGFloat position)
+{
+  RNSharedElementColorComponents mix;
+  mix.alpha = c1.alpha + ((c2.alpha - c1.alpha) * position);
+  mix.red = c1.red + ((c2.red - c1.red) * position);
+  mix.green = c1.green + ((c2.green - c1.green) * position);
+  mix.blue = c1.blue + ((c2.blue - c1.blue) * position);
+  if ((c1.alpha == 0.0f) && (c2.alpha != 0.0f)) {
+    mix.red = c2.red;
+    mix.green = c2.green;
+    mix.blue = c2.blue;
+  } else if ((c2.alpha == 0.0f) && (c1.alpha != 0.0f)) {
+    mix.red = c1.red;
+    mix.green = c1.green;
+    mix.blue = c1.blue;
+  }
+  return mix;
+}
+
+// Allocation-free color interpolation for the per-frame path. Endpoint colors
+// are reused at the boundaries and whenever both endpoints resolve to the same
+// components; a new UIColor is allocated ONLY when the interpolated components
+// differ from what the target already holds.
+static void RNSharedElementInterpolateColorSlot(
+  RNSharedElementStyle* target,
+  RNSharedElementStyle* style1,
+  RNSharedElementStyle* style2,
+  RNSharedElementColorSlot slot,
+  CGFloat position)
+{
+  UIColor* color1 = RNSharedElementColorForSlot(style1, slot);
+  UIColor* color2 = RNSharedElementColorForSlot(style2, slot);
+  UIColor* current = RNSharedElementColorForSlot(target, slot);
+  UIColor* endpoint = nil;
+  BOOL useEndpoint = NO;
+  if (position <= 0.0f || color1 == color2) {
+    endpoint = color1;
+    useEndpoint = YES;
+  } else if (position >= 1.0f) {
+    endpoint = color2;
+    useEndpoint = YES;
+  } else {
+    RNSharedElementColorComponents c1 =
+      RNSharedElementComponentsForSlot(style1, slot, color1);
+    RNSharedElementColorComponents c2 =
+      RNSharedElementComponentsForSlot(style2, slot, color2);
+    if (RNSharedElementComponentsEqual(c1, c2)) {
+      endpoint = color1;
+      useEndpoint = YES;
+    } else {
+      RNSharedElementColorComponents mix =
+        RNSharedElementMixComponents(c1, c2, position);
+      // The target's cache is written in lockstep with every mixed-color
+      // assignment, so a pointer hit proves the cached components describe the
+      // color the target currently holds.
+      if (current != nil &&
+          target->_slotColorKey[slot] == (__bridge void*)current &&
+          RNSharedElementComponentsEqual(target->_slotComponents[slot], mix)) {
+        return;
+      }
+      UIColor* mixed = [UIColor colorWithRed:mix.red
+                                       green:mix.green
+                                        blue:mix.blue
+                                       alpha:mix.alpha];
+      RNSharedElementSetColorForSlot(target, slot, mixed);
+      target->_slotComponents[slot] = mix;
+      target->_slotColorKey[slot] = (__bridge void*)mixed;
+      return;
+    }
+  }
+  if (useEndpoint && current != endpoint) {
+    RNSharedElementSetColorForSlot(target, slot, endpoint);
+    // Invalidate rather than adopt: the endpoint's components may not have
+    // been extracted yet, and a stale pointer/components pair must never
+    // produce a false hit in the mixed path above.
+    target->_slotColorKey[slot] = NULL;
+  }
+}
+
++ (RCTCornerRadii)unboundedCornerRadiiForStyle:(RNSharedElementStyle*)style
+{
+  CGRect radiiRect = CGRectMake(0, 0, 1000000, 1000000);
+  return [style.cornerRadii radiiForBounds:radiiRect];
+}
+
 + (RNSharedElementStyle*)getInterpolatedStyleInto:(RNSharedElementStyle*)style
                                             style1:(RNSharedElementStyle*)style1
                                             style2:(RNSharedElementStyle*)style2
                                           position:(CGFloat)position
 {
+  return [RNSharedElementStyle
+    getInterpolatedStyleInto:style
+                      style1:style1
+                      style2:style2
+                    position:position
+                      radii1:[RNSharedElementStyle unboundedCornerRadiiForStyle:style1]
+                      radii2:[RNSharedElementStyle unboundedCornerRadiiForStyle:style2]];
+}
+
++ (RNSharedElementStyle*)getInterpolatedStyleInto:(RNSharedElementStyle*)style
+                                            style1:(RNSharedElementStyle*)style1
+                                            style2:(RNSharedElementStyle*)style2
+                                          position:(CGFloat)position
+                                            radii1:(RCTCornerRadii)radii1
+                                            radii2:(RCTCornerRadii)radii2
+{
   style.opacity = style1.opacity + ((style2.opacity - style1.opacity) * position);
-  
-  CGRect radiiRect = CGRectMake(0, 0, 1000000, 1000000);
-  RCTCornerRadii radii1 = [style1.cornerRadii radiiForBounds:radiiRect];
-  RCTCornerRadii radii2 = [style2.cornerRadii radiiForBounds:radiiRect];
+
   [style.cornerRadii setRadius:radii1.topLeftHorizontal + ((radii2.topLeftHorizontal - radii1.topLeftHorizontal) * position) corner:RNSharedElementCornerTopLeft];
   [style.cornerRadii setRadius:radii1.topRightHorizontal + ((radii2.topRightHorizontal - radii1.topRightHorizontal) * position) corner:RNSharedElementCornerTopRight];
   [style.cornerRadii setRadius:radii1.bottomLeftHorizontal + ((radii2.bottomLeftHorizontal - radii1.bottomLeftHorizontal) * position) corner:RNSharedElementCornerBottomLeft];
   [style.cornerRadii setRadius:radii1.bottomRightHorizontal + ((radii2.bottomRightHorizontal - radii1.bottomRightHorizontal) * position) corner:RNSharedElementCornerBottomRight];
-  
+
   style.borderWidth = style1.borderWidth + ((style2.borderWidth - style1.borderWidth) * position);
-  style.borderColor = [RNSharedElementStyle getInterpolatedColor:style1.borderColor color2:style2.borderColor position:position];
+  RNSharedElementInterpolateColorSlot(style, style1, style2, RNSharedElementColorSlotBorder, position);
   style.borderStyle = style1.borderStyle;
-  style.backgroundColor = [RNSharedElementStyle getInterpolatedColor:style1.backgroundColor color2:style2.backgroundColor position:position];
+  RNSharedElementInterpolateColorSlot(style, style1, style2, RNSharedElementColorSlotBackground, position);
   style.shadowOpacity = style1.shadowOpacity + ((style2.shadowOpacity - style1.shadowOpacity) * position);
   style.shadowRadius = style1.shadowRadius + ((style2.shadowRadius - style1.shadowRadius) * position);
   style.shadowOffset = CGSizeMake(
                                   style1.shadowOffset.width + ((style2.shadowOffset.width - style1.shadowOffset.width) * position),
                                   style1.shadowOffset.height + ((style2.shadowOffset.height - style1.shadowOffset.height) * position)
                                   );
-  style.shadowColor = [RNSharedElementStyle getInterpolatedColor:style1.shadowColor color2:style2.shadowColor position:position];
+  RNSharedElementInterpolateColorSlot(style, style1, style2, RNSharedElementColorSlotShadow, position);
   return style;
 }
 

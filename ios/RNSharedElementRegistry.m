@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 
 #import "RNSharedElementNodeManager.h"
+#import "RNSharedElementTransition.h"
 
 @interface RNSharedElementRegistryEntry : NSObject
 @property (nonatomic, weak) UIView *view;
@@ -16,6 +17,10 @@
   NSMutableDictionary<NSString *, RNSharedElementRegistryEntry *> *_entries;
   int32_t _nextGeneration;
   RNSharedElementNodeManager *_nodeManager;
+  // Weak per-hub member tables: a transition that is deallocated or never
+  // unregistered can only cost a stale (nil) slot, never a retain cycle.
+  NSMutableDictionary<NSString *, NSHashTable<RNSharedElementTransition *> *> *_hubTransitions;
+  NSMutableDictionary<NSString *, NSNumber *> *_hubPositions;
 }
 
 static void *RNSharedElementRegistryAssociationKey = &RNSharedElementRegistryAssociationKey;
@@ -44,6 +49,8 @@ static void *RNSharedElementRegistryAssociationKey = &RNSharedElementRegistryAss
     _entries = [NSMutableDictionary new];
     _nextGeneration = 0;
     _nodeManager = [[RNSharedElementNodeManager alloc] init];
+    _hubTransitions = [NSMutableDictionary new];
+    _hubPositions = [NSMutableDictionary new];
   }
   return self;
 }
@@ -98,6 +105,62 @@ static void *RNSharedElementRegistryAssociationKey = &RNSharedElementRegistryAss
     return nil;
   }
   return view;
+}
+
+#pragma mark - Single-clock progress fan-out
+
+- (void)registerTransition:(RNSharedElementTransition *)transition
+                  forHubId:(NSString *)hubId
+{
+  NSAssert([NSThread isMainThread], @"Shared-element hubs register on the main thread");
+  if (transition == nil || hubId.length == 0) return;
+  NSHashTable<RNSharedElementTransition *> *members = _hubTransitions[hubId];
+  if (members == nil) {
+    members = [NSHashTable weakObjectsHashTable];
+    _hubTransitions[hubId] = members;
+  }
+  if (![members containsObject:transition]) {
+    [members addObject:transition];
+  }
+  // Late joiners adopt the clock immediately (a plane can mount a frame after
+  // the hub started publishing, or re-register after an engine rebuild).
+  NSNumber *lastPosition = _hubPositions[hubId];
+  if (lastPosition != nil) {
+    transition.nodePosition = (CGFloat)lastPosition.doubleValue;
+  }
+}
+
+- (void)unregisterTransition:(RNSharedElementTransition *)transition
+                    forHubId:(NSString *)hubId
+{
+  NSAssert([NSThread isMainThread], @"Shared-element hubs unregister on the main thread");
+  if (transition == nil || hubId.length == 0) return;
+  NSHashTable<RNSharedElementTransition *> *members = _hubTransitions[hubId];
+  if (members == nil) return;
+  [members removeObject:transition];
+  if (members.count == 0) {
+    [_hubTransitions removeObjectForKey:hubId];
+  }
+}
+
+- (void)publishHubNodePosition:(CGFloat)nodePosition forHubId:(NSString *)hubId
+{
+  NSAssert([NSThread isMainThread], @"Shared-element hubs publish on the main thread");
+  if (hubId.length == 0) return;
+  _hubPositions[hubId] = @(nodePosition);
+  NSHashTable<RNSharedElementTransition *> *members = _hubTransitions[hubId];
+  for (RNSharedElementTransition *transition in members) {
+    // The engine's setter de-duplicates identical positions and performs the
+    // actual per-tick interpolation work.
+    transition.nodePosition = nodePosition;
+  }
+}
+
+- (void)clearHubStateForHubId:(NSString *)hubId
+{
+  NSAssert([NSThread isMainThread], @"Shared-element hubs clear on the main thread");
+  if (hubId.length == 0) return;
+  [_hubPositions removeObjectForKey:hubId];
 }
 
 @end

@@ -6,7 +6,47 @@ All notable changes to this fork are documented here. This project adheres to
 `0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
-## [Unreleased]
+## [0.9.0-rc0-fabric.11] - 2026-07-31
+
+### Fixed
+
+- An idle retained-capture refresh no longer conceals its live endpoint at
+  all. Refreshes reported END ready immediately (so the session would not pop
+  concealed views), which also concealed the live view the instant the session
+  reactivated — and held it for the whole refresh pulse. Measured at ~280-340ms
+  per refresh, twice per screen visit once profile images decode. For that
+  whole window the endpoint's pixels lived in the overlay clone, so any app UI
+  overlapping a shared element (a badge drawn as a sibling of an avatar, say)
+  was covered and then revealed: a visible z-order flip on a settled screen.
+  Concealment is now re-armed only when motion actually begins, so a
+  reactivated flight still conceals for its entire visible motion.
+
+## [0.9.0-rc0-fabric.10] - 2026-07-31
+
+### Fixed
+
+- Retained-capture refreshes are visually atomic: a refresh no longer nulls the
+  END capture (which tripped the whole-session readiness gate and dropped the
+  untouched START endpoint's concealment for 1-2 frames — visible avatar/badge
+  z-order flicker on 120Hz devices). The twin paints last-known-good pixels
+  until the new capture lands in one main-thread turn; capture-timeout
+  watchdogs preserved via dedicated refresh-pending flags.
+- KVO image-content observers are removed from the exact observed view (stored
+  weakly at add time) instead of a recomputed contentView — fixes a crash /
+  use-after-free when an inner image remounts under a retained node.
+- Visibility leases carry an owner token with a per-view generation; a stale
+  node's release after Fabric view recycling can no longer un-hide a view
+  another transition legitimately concealed.
+- The hubId transition mode always forwards per-plane progress as well, so a
+  JS bundle ahead of a pre-hub native binary falls back to per-plane animation
+  instead of freezing.
+- The hierarchy-draw blank-class cache requires two blank observations before
+  poisoning, retries periodically, and un-poisons on a later successful draw.
+- Flat-draw interior detection also insets for mask-based (uniform-radius)
+  corner clips, and an interior-uniform verdict only discards a successful
+  hierarchy draw when the model-layer fallback demonstrably captures more.
+
+## [0.9.0-rc0-fabric.9] - 2026-07-30
 
 ### Changed
 
