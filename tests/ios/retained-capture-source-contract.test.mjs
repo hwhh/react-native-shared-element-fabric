@@ -231,7 +231,11 @@ test("same-identity reactivation pins START and optionally refreshes attached EN
   );
   assert.match(
     iosItem,
-    /refreshForRetainedReactivation[\s\S]*!\[_node isSourceAttached\][\s\S]*\[self restartSession\]/,
+    /refreshForRetainedReactivation[\s\S]*!\[_node isSourceAttached\][\s\S]*\[self beginRetainedRefresh\]/,
+  );
+  assert.doesNotMatch(
+    iosItem.slice(iosItem.indexOf("- (BOOL)refreshForRetainedReactivation")),
+    /\[self restartSession\]/,
   );
   const iosResume = iosTransition.slice(
     iosTransition.lastIndexOf("- (void)prepareRetainedReactivation"),

@@ -54,8 +54,10 @@ test("Fabric and declined replicants use committed UIKit hierarchy drawing", () 
   );
   assert.match(
     hierarchyCapture,
-    /RNSharedElementImageHasHierarchyPixels\(\s*image,\s*requiresContentVariation\)/,
+    /RNSharedElementAnalyzeHierarchyPixels\(\s*image,\s*&hasVisiblePixel,\s*&hasContentVariation\)/,
   );
+  assert.match(hierarchyCapture, /RNSharedElementHierarchyInteriorCrop/);
+  assert.match(hierarchyCapture, /fallbackInteriorVariation/);
   assert.match(hierarchyCapture, /view\.subviews\.count > 0/);
   assert.match(hierarchyCapture, /view\.layer\.sublayers\.count > 0/);
   assert.match(
