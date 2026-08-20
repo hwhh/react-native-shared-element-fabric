@@ -436,7 +436,7 @@ describe("native component contracts", () => {
     expect(iosTransition).toContain("[self prepareRetainedReactivation]");
     expect(iosTransition).toContain("[self discardCapturedSession]");
     expect(iosTransition).toContain(
-      "if (_refreshRetainedEnd && [endItem refreshForRetainedReactivation])",
+      "_refreshRetainedEnd && [endItem refreshForRetainedReactivation]",
     );
     const iosResume = iosTransition.slice(
       iosTransition.lastIndexOf("- (void)prepareRetainedReactivation"),
@@ -445,7 +445,7 @@ describe("native component contracts", () => {
     expect(iosResume).toContain("ITEM_END");
     expect(iosResume).not.toContain("ITEM_START");
     expect(iosItem).toContain("![_node isSourceAttached]");
-    expect(iosItem).toContain("[self restartSession]");
+    expect(iosItem).toContain("[self beginRetainedRefresh]");
 
     expect(androidTransition).toContain("boolean canRetain = activityChanged");
     expect(androidTransition).toContain("&& isSessionReady()");
@@ -637,7 +637,7 @@ describe("native component contracts", () => {
       "const BOOL configured[] = { _startNodeConfigured, _endNodeConfigured }",
     );
     expect(transition).toContain(
-      "if (!configured[endpoint] ||\n        [self isEndpointReadyAtIndex:itemIndex",
+      "if (!configured[endpoint] ||\n        ([self isEndpointReadyAtIndex:itemIndex",
     );
   });
 

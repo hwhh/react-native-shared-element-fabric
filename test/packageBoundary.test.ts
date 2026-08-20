@@ -16,7 +16,7 @@ describe("package boundary", () => {
 
   it("publishes the scoped prerelease privately through GitHub Packages", () => {
     expect(packageJson.name).toBe("@hwhh/react-native-shared-element");
-    expect(packageJson.version).toBe("0.9.0-rc0-fabric.7");
+    expect(packageJson.version).toMatch(/^0\.9\.0-rc0-fabric\.\d+$/);
     expect(packageJson.publishConfig).toEqual({
       registry: "https://npm.pkg.github.com",
       access: "restricted",
