@@ -12,7 +12,7 @@ concurrency:
 jobs:
   publish:
     name: Verify and publish prerelease
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, ci, ci-runner-01]
     permissions:
       contents: read
       packages: write
