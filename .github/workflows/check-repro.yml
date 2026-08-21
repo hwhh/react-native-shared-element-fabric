@@ -7,7 +7,7 @@ on:
 
 jobs:
   check-repro:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, ci, ci-runner-01]
     steps:
       - uses: actions/github-script@v3
         with:
