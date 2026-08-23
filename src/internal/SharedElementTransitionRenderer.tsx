@@ -70,8 +70,8 @@ function endpointIdentityKey(endpoint: SharedElementEndpoint) {
     node
       ? `${node.nodeHandle}:${node.surfaceId ?? 0}:${node.mountGeneration ?? 0}:${
           node.captureMode ?? "default"
-        }`
-      : "0:0:0:default";
+        }:${node.hierarchyCapturePixelBudget ?? 0}`
+      : "0:0:0:default:0";
   return `${key(endpoint.node)}@${key(endpoint.ancestor)}`;
 }
 

@@ -11,37 +11,41 @@ const props = read("src/internal/transitionProps.ts");
 
 test("hierarchy capture is an explicit backdrop-only endpoint policy", () => {
   assert.match(sharedElement, /captureMode\?: SharedElementCaptureMode/);
+  assert.match(sharedElement, /hierarchyCapturePixelBudget\?: number/);
   assert.match(props, /nativeCaptureMode\[node\.captureMode \?\? "default"\]/);
   assert.match(node, /RNSharedElementCaptureModeHierarchy/);
-  assert.match(node, /RNSharedElementCaptureHierarchy\(view\)/);
+  assert.match(node, /RNSharedElementCaptureHierarchy\(\s*view,/);
+  assert.match(node, /RNSharedElementCaptureScaleWithPixelBudget/);
 });
 
 test("iOS uses a render-server hierarchy only where UIKit can populate it", () => {
   const hierarchyCapture = node.slice(
-    node.indexOf("static RNSharedElementContent *RNSharedElementCaptureHierarchy"),
-    node.indexOf("static BOOL RNSharedElementLayerHasUnrepresentedImageEffects"),
+    node.indexOf(
+      "static RNSharedElementContent *RNSharedElementCaptureHierarchy",
+    ),
+    node.indexOf(
+      "static BOOL RNSharedElementLayerHasUnrepresentedImageEffects",
+    ),
   );
 
   assert.match(
     hierarchyCapture,
     /if \(!RNSharedElementIsReactContainer\(view\)\)/,
   );
-  assert.match(
-    hierarchyCapture,
-    /\[view snapshotViewAfterScreenUpdates:NO\]/,
-  );
-  assert.match(
-    hierarchyCapture,
-    /type:RNSharedElementContentTypeSnapshotView/,
-  );
+  assert.match(hierarchyCapture, /\[view snapshotViewAfterScreenUpdates:NO\]/);
+  assert.match(hierarchyCapture, /type:RNSharedElementContentTypeSnapshotView/);
   assert.match(hierarchyCapture, /includesChrome:YES/);
   assert.doesNotMatch(hierarchyCapture, /renderInContext/);
 });
 
 test("Fabric and declined replicants use committed UIKit hierarchy drawing", () => {
   const hierarchyCapture = node.slice(
-    node.indexOf("static RNSharedElementContent *RNSharedElementCaptureHierarchy"),
-    node.indexOf("static BOOL RNSharedElementLayerHasUnrepresentedImageEffects"),
+    node.indexOf(
+      "static RNSharedElementContent *RNSharedElementCaptureHierarchy",
+    ),
+    node.indexOf(
+      "static BOOL RNSharedElementLayerHasUnrepresentedImageEffects",
+    ),
   );
 
   assert.match(
@@ -64,6 +68,11 @@ test("Fabric and declined replicants use committed UIKit hierarchy drawing", () 
     hierarchyCapture,
     /type:RNSharedElementContentTypeSnapshotImage/,
   );
+  assert.match(
+    hierarchyCapture,
+    /modelLayerFallbackCandidate = fallbackCandidate/,
+  );
+  assert.match(hierarchyCapture, /image = modelLayerFallbackCandidate/);
 });
 
 test("each pending hierarchy consumer owns a separate snapshot object", () => {
@@ -78,7 +87,7 @@ test("each pending hierarchy consumer owns a separate snapshot object", () => {
   );
   assert.match(
     updateContent,
-    /RNSharedElementCaptureHierarchy\(view\)/,
+    /RNSharedElementCaptureHierarchy\(\s*view,\s*_nodeKey\.hierarchyCapturePixelBudget\)/,
   );
   assert.match(updateContent, /didLoadContent:contents\[index\]/);
 });
@@ -86,7 +95,9 @@ test("each pending hierarchy consumer owns a separate snapshot object", () => {
 test("chrome capture owns style geometry without descendant pixels", () => {
   const chromeCapture = node.slice(
     node.indexOf("static RNSharedElementContent *RNSharedElementCaptureChrome"),
-    node.indexOf("static BOOL RNSharedElementLayerHasUnrepresentedImageEffects"),
+    node.indexOf(
+      "static BOOL RNSharedElementLayerHasUnrepresentedImageEffects",
+    ),
   );
 
   assert.match(chromeCapture, /\[\[UIView alloc\] initWithFrame:CGRectZero\]/);
@@ -95,12 +106,12 @@ test("chrome capture owns style geometry without descendant pixels", () => {
     chromeCapture,
     /dummyView\.backgroundColor = UIColor\.clearColor/,
   );
-  assert.match(
-    chromeCapture,
-    /type:RNSharedElementContentTypeSnapshotView/,
-  );
+  assert.match(chromeCapture, /type:RNSharedElementContentTypeSnapshotView/);
   assert.match(chromeCapture, /includesChrome:NO/);
-  assert.doesNotMatch(chromeCapture, /subviews|sublayers|drawViewHierarchy|renderInContext/);
+  assert.doesNotMatch(
+    chromeCapture,
+    /subviews|sublayers|drawViewHierarchy|renderInContext/,
+  );
 });
 
 test("each pending chrome consumer owns a separate empty content view", () => {
@@ -109,10 +120,7 @@ test("each pending chrome consumer owns a separate empty content view", () => {
     node.indexOf("- (RNSharedElementNodeRequest*)requestStyle"),
   );
 
-  assert.match(
-    updateContent,
-    /RNSharedElementCaptureModeChrome/,
-  );
+  assert.match(updateContent, /RNSharedElementCaptureModeChrome/);
   assert.match(
     updateContent,
     /for \(NSUInteger index = 0; index < _contentRequests\.count; index\+\+\)/,

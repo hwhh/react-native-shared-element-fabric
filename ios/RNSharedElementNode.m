@@ -16,6 +16,7 @@
 #import <string.h>
 
 #define RNSE_MAX_CAPTURE_PIXELS 4194304.0
+#define RNSE_DEFAULT_HIERARCHY_CAPTURE_PIXELS 2097152.0
 
 @interface RNSharedElementNodeResolvedSource : NSObject
 @property (nonatomic, readonly) UIView* view;
@@ -171,6 +172,10 @@ static BOOL RNSharedElementHasOpaqueFill(UIView *view)
 static CGFloat RNSharedElementCaptureScale(
   CGRect bounds,
   CGFloat preferredScale);
+static CGFloat RNSharedElementCaptureScaleWithPixelBudget(
+  CGRect bounds,
+  CGFloat preferredScale,
+  NSInteger requestedMaxPixels);
 static void RNSharedElementRenderLayerWithoutRootOpacity(
   CALayer *layer,
   CGContextRef context);
@@ -341,7 +346,9 @@ static UIImage *RNSharedElementHierarchyInteriorCrop(UIImage *image, UIView *vie
   return result;
 }
 
-static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
+static RNSharedElementContent *RNSharedElementCaptureHierarchy(
+  UIView *view,
+  NSInteger hierarchyCapturePixelBudget)
 {
   // UIKit's lightweight render-server replicant is safe for ordinary native
   // views. Fabric component views with children can return a non-nil but empty
@@ -366,13 +373,18 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
   UIGraphicsImageRendererFormat *format =
     [UIGraphicsImageRendererFormat preferredFormat];
   format.opaque = NO;
-  format.scale = RNSharedElementCaptureScale(bounds, format.scale);
+  format.scale = RNSharedElementCaptureScaleWithPixelBudget(
+    bounds,
+    format.scale,
+    hierarchyCapturePixelBudget
+  );
   UIGraphicsImageRenderer *renderer =
     [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
   NSString *viewClassName = NSStringFromClass(view.class);
   BOOL requiresContentVariation =
     view.subviews.count > 0 || view.layer.sublayers.count > 0;
   UIImage *image = nil;
+  UIImage *modelLayerFallbackCandidate = nil;
   BOOL needsModelLayerFallback = YES;
   if (RNSharedElementShouldAttemptHierarchyDraw(viewClassName)) {
     __block BOOL complete = NO;
@@ -428,7 +440,10 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
               fallbackInterior, &fallbackInteriorVisible,
               &fallbackInteriorVariation);
           }
-          if (fallbackInteriorVariation) hasContentVariation = NO;
+          if (fallbackInteriorVariation) {
+            hasContentVariation = NO;
+            modelLayerFallbackCandidate = fallbackCandidate;
+          }
         }
       }
     }
@@ -472,14 +487,18 @@ static RNSharedElementContent *RNSharedElementCaptureHierarchy(UIView *view)
     // bitmap. Retain a nonblank model-layer scene instead of timing out the
     // transition; platform effects that exist only in the render server are
     // the deliberate fidelity limit of this last-resort path.
-    image = [renderer imageWithActions:^(
-      UIGraphicsImageRendererContext * _Nonnull rendererContext
-    ) {
-      RNSharedElementRenderLayerWithoutRootOpacity(
-        view.layer,
-        rendererContext.CGContext
-      );
-    }];
+    if (modelLayerFallbackCandidate != nil) {
+      image = modelLayerFallbackCandidate;
+    } else {
+      image = [renderer imageWithActions:^(
+        UIGraphicsImageRendererContext * _Nonnull rendererContext
+      ) {
+        RNSharedElementRenderLayerWithoutRootOpacity(
+          view.layer,
+          rendererContext.CGContext
+        );
+      }];
+    }
   }
 
   return [[RNSharedElementContent alloc]
@@ -574,12 +593,27 @@ static BOOL RNSharedElementCanUseRawImage(
 
 static CGFloat RNSharedElementCaptureScale(CGRect bounds, CGFloat preferredScale)
 {
+  return RNSharedElementCaptureScaleWithPixelBudget(
+    bounds,
+    preferredScale,
+    (NSInteger)RNSE_MAX_CAPTURE_PIXELS
+  );
+}
+
+static CGFloat RNSharedElementCaptureScaleWithPixelBudget(
+  CGRect bounds,
+  CGFloat preferredScale,
+  NSInteger requestedMaxPixels)
+{
   CGFloat pointPixels = MAX(0.0f, bounds.size.width) *
     MAX(0.0f, bounds.size.height);
   if (pointPixels <= 0.0f || preferredScale <= 0.0f) return preferredScale;
+  double maxPixels = requestedMaxPixels > 0
+    ? MIN((double)requestedMaxPixels, RNSE_MAX_CAPTURE_PIXELS)
+    : RNSE_DEFAULT_HIERARCHY_CAPTURE_PIXELS;
   double preferredPixels = pointPixels * preferredScale * preferredScale;
-  if (preferredPixels <= RNSE_MAX_CAPTURE_PIXELS) return preferredScale;
-  return (CGFloat)sqrt(RNSE_MAX_CAPTURE_PIXELS / pointPixels);
+  if (preferredPixels <= maxPixels) return preferredScale;
+  return (CGFloat)sqrt(maxPixels / pointPixels);
 }
 
 // Snapshot endpoints are frequently magnified in flight (a list card growing
@@ -1018,7 +1052,9 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
       } else {
         capturedContent =
           _nodeKey.captureMode == RNSharedElementCaptureModeHierarchy
-            ? RNSharedElementCaptureHierarchy(view)
+            ? RNSharedElementCaptureHierarchy(
+                view,
+                _nodeKey.hierarchyCapturePixelBudget)
             : RNSharedElementCaptureChrome();
         if (capturedContent != nil &&
             capturedContent.type == RNSharedElementContentTypeSnapshotImage) {
@@ -1104,7 +1140,10 @@ static void RNSharedElementRenderLayerWithoutRootOpacity(
       // hierarchy draw renders what is actually on screen, detects a flat
       // draw via the interior-variation check, and itself falls back to the
       // model-layer walk — so the worst case is exactly this branch's output.
-      content = RNSharedElementCaptureHierarchy(view);
+      content = RNSharedElementCaptureHierarchy(
+        view,
+        (NSInteger)RNSE_MAX_CAPTURE_PIXELS
+      );
     } else {
     UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
     format.opaque = NO;

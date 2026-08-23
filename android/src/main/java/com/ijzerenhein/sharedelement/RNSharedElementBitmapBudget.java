@@ -3,6 +3,7 @@ package com.ijzerenhein.sharedelement;
 /** Pure sizing policy for immutable ARGB endpoint captures. */
 final class RNSharedElementBitmapBudget {
   static final long MAX_PIXELS = 4_194_304L;
+  static final long DEFAULT_HIERARCHY_PIXELS = 2_097_152L;
   static final long MAX_ARGB_BYTES = MAX_PIXELS * 4L;
 
   /**
@@ -36,13 +37,27 @@ final class RNSharedElementBitmapBudget {
    * area and the fixed 16 MiB ARGB ownership budget.
    */
   static Size fit(int sourceWidth, int sourceHeight, int renderedWidth, int renderedHeight) {
+    return fit(sourceWidth, sourceHeight, renderedWidth, renderedHeight, MAX_PIXELS);
+  }
+
+  static Size fit(
+      int sourceWidth,
+      int sourceHeight,
+      int renderedWidth,
+      int renderedHeight,
+      long requestedMaxPixels) {
     if (sourceWidth <= 0 || sourceHeight <= 0) return new Size(0, 0);
 
+    long maxPixels = requestedMaxPixels > 0
+        ? Math.min(requestedMaxPixels, MAX_PIXELS)
+        : MAX_PIXELS;
     long sourcePixels = (long) sourceWidth * sourceHeight;
     long renderedPixels = renderedWidth > 0 && renderedHeight > 0
         ? (long) renderedWidth * renderedHeight
-        : MAX_PIXELS;
-    long targetPixels = Math.max(1L, Math.min(sourcePixels, Math.min(renderedPixels, MAX_PIXELS)));
+        : maxPixels;
+    long targetPixels = Math.max(
+        1L,
+        Math.min(sourcePixels, Math.min(renderedPixels, maxPixels)));
     if (targetPixels == sourcePixels) return new Size(sourceWidth, sourceHeight);
 
     double scale = Math.sqrt(targetPixels / (double) sourcePixels);

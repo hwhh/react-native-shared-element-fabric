@@ -30,6 +30,7 @@ final class RNSharedElementNodeManager {
       @Nullable View view,
       boolean isParent,
       int captureMode,
+      int hierarchyCapturePixelBudget,
       int ancestorSurfaceId,
       int ancestorTag,
       int ancestorGeneration,
@@ -41,6 +42,7 @@ final class RNSharedElementNodeManager {
         mountGeneration,
         isParent,
         captureMode,
+        hierarchyCapturePixelBudget,
         ancestorSurfaceId,
         ancestorTag,
         ancestorGeneration);

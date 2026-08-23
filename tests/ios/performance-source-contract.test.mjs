@@ -12,12 +12,15 @@ const transition = readIOS("RNSharedElementTransition.m");
 const component = readIOS("RNSharedElementTransitionComponentView.mm");
 const updateStyle = transition.slice(
   transition.indexOf("- (void) updateStyle"),
-  transition.indexOf("- (void) hostBoundsDidChange")
+  transition.indexOf("- (void) hostBoundsDidChange"),
 );
 
 test("progress updates reuse one interpolated style and corner-radii object", () => {
   assert.match(transition, /RNSharedElementStyle\* _interpolatedStyle/);
-  assert.match(transition, /_interpolatedStyle = \[\[RNSharedElementStyle alloc\] init\]/);
+  assert.match(
+    transition,
+    /_interpolatedStyle = \[\[RNSharedElementStyle alloc\] init\]/,
+  );
   assert.match(updateStyle, /getInterpolatedStyleInto:_interpolatedStyle/);
   assert.doesNotMatch(updateStyle, /getInterpolatedStyle:startStyle/);
   assert.doesNotMatch(updateStyle, /\[\[RNSharedElementStyle alloc\]/);
@@ -27,8 +30,14 @@ test("color interpolation preserves endpoint objects when no new color is needed
   assert.match(style, /if \(position <= 0\.0f\) return color1/);
   assert.match(style, /if \(position >= 1\.0f\) return color2/);
   assert.match(style, /color1 == color2/);
-  assert.match(style, /CGColorEqualToColor\(color1\.CGColor, color2\.CGColor\)/);
-  assert.match(style, /red1 == red2 && green1 == green2 && blue1 == blue2 && alpha1 == alpha2/);
+  assert.match(
+    style,
+    /CGColorEqualToColor\(color1\.CGColor, color2\.CGColor\)/,
+  );
+  assert.match(
+    style,
+    /red1 == red2 && green1 == green2 && blue1 == blue2 && alpha1 == alpha2/,
+  );
 });
 
 test("corner and ancestor clipping reuse transition-owned mask layers", () => {
@@ -47,8 +56,14 @@ test("corner and ancestor clipping reuse transition-owned mask layers", () => {
 });
 
 test("the foreground border is one stable exact rounded-path stroke", () => {
-  assert.match(transition, /_borderStrokeLayer = \[\[CAShapeLayer alloc\] init\]/);
-  assert.match(transition, /\[_borderStyleView\.layer addSublayer:_borderStrokeLayer\]/);
+  assert.match(
+    transition,
+    /_borderStrokeLayer = \[\[CAShapeLayer alloc\] init\]/,
+  );
+  assert.match(
+    transition,
+    /\[_borderStyleView\.layer addSublayer:_borderStrokeLayer\]/,
+  );
   assert.match(transition, /borderLayer\.borderWidth = 0\.0f/);
   assert.match(transition, /borderLayer\.mask = nil/);
   assert.doesNotMatch(transition, /_borderCornerMaskLayer|borderMaskLayer/);
@@ -59,10 +74,22 @@ test("the foreground border is one stable exact rounded-path stroke", () => {
   assert.match(cornerRadii, /shapeLayer\.path = path/);
   assert.match(cornerRadii, /RNSharedElementDottedPattern = @\[@0, @2\]/);
   assert.match(cornerRadii, /RNSharedElementDashedPattern = @\[@3, @3\]/);
-  assert.match(cornerRadii, /lineDashPattern isEqualToArray:RNSharedElementDottedPattern/);
-  assert.match(cornerRadii, /lineDashPattern isEqualToArray:RNSharedElementDashedPattern/);
-  assert.match(cornerRadii, /shapeLayer\.lineDashPattern = RNSharedElementDottedPattern/);
-  assert.match(cornerRadii, /shapeLayer\.lineDashPattern = RNSharedElementDashedPattern/);
+  assert.match(
+    cornerRadii,
+    /lineDashPattern isEqualToArray:RNSharedElementDottedPattern/,
+  );
+  assert.match(
+    cornerRadii,
+    /lineDashPattern isEqualToArray:RNSharedElementDashedPattern/,
+  );
+  assert.match(
+    cornerRadii,
+    /shapeLayer\.lineDashPattern = RNSharedElementDottedPattern/,
+  );
+  assert.match(
+    cornerRadii,
+    /shapeLayer\.lineDashPattern = RNSharedElementDashedPattern/,
+  );
   assert.match(cornerRadii, /shapeLayer\.lineCap = kCALineCapRound/);
 });
 
@@ -103,10 +130,15 @@ test("composite capture separates child content from interpolated parent chrome"
   assert.doesNotMatch(node, /layer\.shadowOpacity = 0\.0f/);
 });
 
-test("immutable hierarchy captures have a fixed pixel budget", () => {
+test("hierarchy captures default below the immutable hard cap", () => {
   assert.match(node, /RNSE_MAX_CAPTURE_PIXELS 4194304\.0/);
+  assert.match(node, /RNSE_DEFAULT_HIERARCHY_CAPTURE_PIXELS 2097152\.0/);
+  assert.match(node, /RNSharedElementCaptureScaleWithPixelBudget/);
   assert.match(node, /RNSharedElementCaptureScale/);
-  assert.match(node, /format\.scale = RNSharedElementCaptureScale/);
+  assert.match(
+    node,
+    /format\.scale = RNSharedElementCaptureScaleWithPixelBudget/,
+  );
 });
 
 test("serialized style is a baseline and observable mounted values win", () => {
@@ -129,12 +161,16 @@ test("serialized style is a baseline and observable mounted values win", () => {
   assert.ok(fallback >= 0);
   assert.ok(capture.indexOf("UIColor *mountedBackground", fallback) > fallback);
   assert.ok(
-    capture.indexOf("RNSharedElementLayerHasBorderRepresentation", fallback) > fallback,
+    capture.indexOf("RNSharedElementLayerHasBorderRepresentation", fallback) >
+      fallback,
   );
   assert.ok(
-    capture.indexOf("RNSharedElementLayerHasShadowRepresentation", fallback) > fallback,
+    capture.indexOf("RNSharedElementLayerHasShadowRepresentation", fallback) >
+      fallback,
   );
-  assert.ok(capture.indexOf("RNSharedElementLayerCornerRadii", fallback) > fallback);
+  assert.ok(
+    capture.indexOf("RNSharedElementLayerCornerRadii", fallback) > fallback,
+  );
   assert.match(style, /if \(mountedBackground != nil\)/);
   assert.match(style, /if \(\[view isKindOfClass:\[UIImageView class\]\]\)/);
   assert.doesNotMatch(style, /_borderLayer/);

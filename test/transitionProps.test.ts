@@ -80,6 +80,7 @@ describe("native transition prop contract", () => {
       mountGeneration: 0,
       isParent: false,
       captureMode: 0,
+      hierarchyCapturePixelBudget: 0,
       nodeStyle: "",
     });
   });
@@ -123,6 +124,33 @@ describe("native transition prop contract", () => {
     expect(JSON.parse(styledHierarchy.nodeStyle)).toEqual({
       borderRadius: 24,
     });
+  });
+
+  it("bounds an opt-in hierarchy pixel budget without affecting other modes", () => {
+    expect(
+      prepareNode(
+        { ...hierarchyNode(null), hierarchyCapturePixelBudget: 2_000_000 },
+        "ios",
+      ).hierarchyCapturePixelBudget,
+    ).toBe(2_000_000);
+    expect(
+      prepareNode(
+        { ...hierarchyNode(null), hierarchyCapturePixelBudget: 9_000_000 },
+        "ios",
+      ).hierarchyCapturePixelBudget,
+    ).toBe(4_194_304);
+    expect(
+      prepareNode(
+        { ...chromeNode(null), hierarchyCapturePixelBudget: 1_000_000 },
+        "ios",
+      ).hierarchyCapturePixelBudget,
+    ).toBe(0);
+    expect(
+      prepareNode(
+        { ...hierarchyNode(null), hierarchyCapturePixelBudget: Number.NaN },
+        "ios",
+      ).hierarchyCapturePixelBudget,
+    ).toBe(0);
   });
 
   it("serializes style-only chrome capture without changing style discovery", () => {

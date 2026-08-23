@@ -6,16 +6,16 @@ when it has native tests or deterministic harness coverage on both iOS and Andro
 
 ## Platforms and drivers
 
-| Area | Supported | Boundary |
-| --- | --- | --- |
-| iOS | Yes | Fabric, iOS 16.4+, C++20 |
-| Android | Yes | Fabric, API 24+ |
-| RN Animated | Yes | Root primitive API; native-driver compatibility |
-| Reanimated | Yes | Optional `/reanimated` entry point; Reanimated 4.5 / Worklets 0.10.1+ |
-| Paper | No | React Native 0.86 removed the usable Paper target |
-| Windows | No | The stale upstream C# implementation is not packaged |
-| Web | Unqualified | Historical source is retained, but it is not a release-gated platform |
-| Flow | No | TypeScript declarations are the supported type contract |
+| Area        | Supported   | Boundary                                                              |
+| ----------- | ----------- | --------------------------------------------------------------------- |
+| iOS         | Yes         | Fabric, iOS 16.4+, C++20                                              |
+| Android     | Yes         | Fabric, API 24+                                                       |
+| RN Animated | Yes         | Root primitive API; native-driver compatibility                       |
+| Reanimated  | Yes         | Optional `/reanimated` entry point; Reanimated 4.5 / Worklets 0.10.1+ |
+| Paper       | No          | React Native 0.86 removed the usable Paper target                     |
+| Windows     | No          | The stale upstream C# implementation is not packaged                  |
+| Web         | Unqualified | Historical source is retained, but it is not a release-gated platform |
+| Flow        | No          | TypeScript declarations are the supported type contract               |
 
 Both animation drivers write the same native `nodePosition` prop. Native code—not
 the driver—owns exact Fabric identity, capture, geometry, clipping, style extraction,
@@ -23,31 +23,33 @@ render planes, endpoint visibility, and restoration.
 
 ## Primitive feature parity
 
-| Capability | iOS | Android |
-| --- | --- | --- |
-| `move`, `fade`, `fade-in`, `fade-out` | Yes | Yes |
-| `auto`, `stretch`, `clip`, `none` | Yes | Yes |
-| All ten alignments including `auto` | Yes | Yes |
-| Image `resizeMode` / intrinsic geometry | Yes | Yes, with snapshot fallback for unsupported drawables |
-| Text and static composite views | Immutable raster capture | Immutable raster capture |
-| Fixed-geometry hierarchy backdrop | UIKit replicant or bounded committed hierarchy raster | Forced immutable full-view capture |
-| Style-only chrome surface | Empty per-consumer content view + interpolated style planes | Bitmap-free content metadata + interpolated style planes |
-| Background, border, radius, opacity, shadow | Interpolated native chrome plane | Interpolated native chrome plane |
-| Scroll/ancestor clipping | Yes | Yes |
-| Measurement and debug events | Yes | Yes |
-| Exact recycled-host rejection | `(surfaceId, tag, generation)` | `(surfaceId, tag, generation)` |
-| Native-only detach/re-attach | Zero availability then same generation | Zero availability then same generation |
-| Atomic visibility restoration | Reference-counted leases | Reference-counted leases |
+| Capability                                  | iOS                                                         | Android                                                  |
+| ------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------- |
+| `move`, `fade`, `fade-in`, `fade-out`       | Yes                                                         | Yes                                                      |
+| `auto`, `stretch`, `clip`, `none`           | Yes                                                         | Yes                                                      |
+| All ten alignments including `auto`         | Yes                                                         | Yes                                                      |
+| Image `resizeMode` / intrinsic geometry     | Yes                                                         | Yes, with snapshot fallback for unsupported drawables    |
+| Text and static composite views             | Immutable raster capture                                    | Immutable raster capture                                 |
+| Fixed-geometry hierarchy backdrop           | UIKit replicant or bounded committed hierarchy raster       | Forced immutable full-view capture                       |
+| Style-only chrome surface                   | Empty per-consumer content view + interpolated style planes | Bitmap-free content metadata + interpolated style planes |
+| Background, border, radius, opacity, shadow | Interpolated native chrome plane                            | Interpolated native chrome plane                         |
+| Scroll/ancestor clipping                    | Yes                                                         | Yes                                                      |
+| Measurement and debug events                | Yes                                                         | Yes                                                      |
+| Exact recycled-host rejection               | `(surfaceId, tag, generation)`                              | `(surfaceId, tag, generation)`                           |
+| Native-only detach/re-attach                | Zero availability then same generation                      | Zero availability then same generation                   |
+| Atomic visibility restoration               | Reference-counted leases                                    | Reference-counted leases                                 |
 
 Static images, text, and composite/styled React Native views are the content contract.
 Transparent images use complementary alpha composition; an opaque-photo optimization
 is enabled only when both native image descriptors prove that they are opaque and
 their evaluated pixel planes cover the same region.
-Immutable raster captures are capped at 4,194,304 ARGB pixels (16 MiB per endpoint);
-oversized surfaces are sampled down to that fixed budget before motion begins. iOS
-retains a lightweight UIKit replicant only for non-React native views. Fabric hierarchy
-backdrops use the bounded raster path; if UIKit cannot replay presentation pixels, the
-nonblank model-layer fallback can omit render-server-only effects such as live blur.
+Immutable raster captures have a 4,194,304 ARGB-pixel hard cap (16 MiB per endpoint).
+Semantic captures use that full ceiling. Fixed-geometry hierarchy backdrops default to
+2,097,152 pixels (8 MiB), can request a lower ceiling through
+`hierarchyCapturePixelBudget`, and may opt back up to the hard cap. iOS retains a
+lightweight UIKit replicant only for non-React native views. Fabric hierarchy backdrops
+use the bounded raster path; if UIKit cannot replay presentation pixels, the nonblank
+model-layer fallback can omit render-server-only effects such as live blur.
 `captureMode="chrome"` deliberately excludes descendant, image, text, and live-effect
 pixels; it preserves only the style properties represented by the native chrome plane.
 

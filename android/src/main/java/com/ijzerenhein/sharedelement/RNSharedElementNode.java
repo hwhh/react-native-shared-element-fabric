@@ -410,7 +410,11 @@ class RNSharedElementNode {
     ArrayList<RNSharedElementContent> captures = new ArrayList<>(mContentRequests.size());
     for (int index = 0; index < mContentRequests.size(); index++) {
       RNSharedElementContent content =
-          RNSharedElementContent.capture(view, mResolveStyle, mKey.captureMode);
+          RNSharedElementContent.capture(
+              view,
+              mResolveStyle,
+              mKey.captureMode,
+              mKey.hierarchyCapturePixelBudget);
       if (content == null) {
         for (RNSharedElementContent capture : captures) capture.release();
         return false;

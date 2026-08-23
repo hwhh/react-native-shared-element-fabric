@@ -97,11 +97,14 @@ captures cannot reliably infer descendant exclusion from `UIView.hidden`
 alone. Style re-capture still reports the pre-lease opacity, including the
 legacy arbitrary-view fallback.
 
-Raster captures preserve native scale up to 4,194,304 ARGB pixels (16 MiB) per
-endpoint, then sample down to that fixed budget. This prevents an oversized
+Semantic raster captures preserve native scale up to 4,194,304 ARGB pixels
+(16 MiB) per endpoint, then sample down to that fixed budget. Explicit hierarchy
+backdrops default to 2,097,152 pixels (8 MiB) because they are fixed-geometry
+scenes that are never magnified; callers can request a lower ceiling or restore
+the hard cap with `hierarchyCapturePixelBudget`. This prevents an oversized
 custom view from causing unbounded memory growth while retaining pixel density
-for normal phone surfaces. Dynamic compositor content such as video, maps, GL,
-and `SurfaceView` is outside the live-content contract.
+where a semantic element can grow during flight. Dynamic compositor content
+such as video, maps, GL, and `SurfaceView` is outside the live-content contract.
 
 ## Rendering model
 

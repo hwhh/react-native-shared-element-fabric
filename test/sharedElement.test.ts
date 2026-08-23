@@ -217,15 +217,17 @@ describe("SharedElement registration ownership", () => {
     );
   });
 
-  it("keeps captureMode out of the native host props", () => {
+  it("keeps capture policy out of the native host props", () => {
     const component = new SharedElement({
       captureMode: "chrome",
+      hierarchyCapturePixelBudget: 2_000_000,
       children: null,
     });
 
     const rendered = component.render();
 
     expect(rendered.props.captureMode).toBeUndefined();
+    expect(rendered.props.hierarchyCapturePixelBudget).toBeUndefined();
   });
 
   it("publishes chrome as part of the exact endpoint identity", () => {
@@ -298,6 +300,50 @@ describe("SharedElement registration ownership", () => {
 
     expect(onNode).toHaveBeenLastCalledWith(
       expect.objectContaining({ captureMode: "default" }),
+    );
+  });
+
+  it("normalizes hierarchy pixel budget as endpoint identity", () => {
+    const onNode = jest.fn();
+    const component = new SharedElement({
+      captureMode: "hierarchy",
+      hierarchyCapturePixelBudget: 2_000_000.9,
+      children: null,
+      onNode,
+    });
+    const internals = component as unknown as {
+      hostRef: object;
+      registration: {
+        nodeHandle: number;
+        surfaceId: number;
+        mountGeneration: number;
+      };
+      updateNode(): void;
+    };
+    internals.hostRef = {};
+    internals.registration = {
+      nodeHandle: 42,
+      surfaceId: 7,
+      mountGeneration: 3,
+    };
+    internals.updateNode();
+    expect(onNode).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hierarchyCapturePixelBudget: 2_000_000 }),
+    );
+
+    const previous = component.props;
+    (
+      component as unknown as {
+        props: SharedElementProps;
+      }
+    ).props = {
+      ...previous,
+      hierarchyCapturePixelBudget: 1_000_000,
+    };
+    component.componentDidUpdate(previous);
+
+    expect(onNode).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hierarchyCapturePixelBudget: 1_000_000 }),
     );
   });
 });

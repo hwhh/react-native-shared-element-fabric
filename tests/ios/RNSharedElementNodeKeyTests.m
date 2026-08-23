@@ -10,6 +10,7 @@ static RNSharedElementNodeKey *RNSEKey(
   int32_t mountGeneration,
   BOOL isParent,
   RNSharedElementCaptureMode captureMode,
+  int32_t hierarchyCapturePixelBudget,
   int32_t ancestorSurfaceId,
   int32_t ancestorTag,
   int32_t ancestorGeneration)
@@ -20,6 +21,7 @@ static RNSharedElementNodeKey *RNSEKey(
     mountGeneration:mountGeneration
     isParent:isParent
     captureMode:captureMode
+    hierarchyCapturePixelBudget:hierarchyCapturePixelBudget
     ancestorSurfaceId:ancestorSurfaceId
     ancestorTag:ancestorTag
     ancestorGeneration:ancestorGeneration];
@@ -37,10 +39,10 @@ int main(void)
 {
   @autoreleasepool {
     RNSharedElementNodeKey *base = RNSEKey(
-      11, 42, 7, NO, RNSharedElementCaptureModeDefault, 11, 9, 3
+      11, 42, 7, NO, RNSharedElementCaptureModeDefault, 0, 11, 9, 3
     );
     RNSharedElementNodeKey *equal = RNSEKey(
-      11, 42, 7, NO, RNSharedElementCaptureModeDefault, 11, 9, 3
+      11, 42, 7, NO, RNSharedElementCaptureModeDefault, 0, 11, 9, 3
     );
 
     assert(base != equal);
@@ -53,39 +55,45 @@ int main(void)
 
     RNSEAssertDifferent(
       base,
-      RNSEKey(12, 42, 7, NO, RNSharedElementCaptureModeDefault, 11, 9, 3)
+      RNSEKey(12, 42, 7, NO, RNSharedElementCaptureModeDefault, 0, 11, 9, 3)
     );
     RNSEAssertDifferent(
       base,
-      RNSEKey(11, 43, 7, NO, RNSharedElementCaptureModeDefault, 11, 9, 3)
+      RNSEKey(11, 43, 7, NO, RNSharedElementCaptureModeDefault, 0, 11, 9, 3)
     );
     RNSEAssertDifferent(
       base,
-      RNSEKey(11, 42, 8, NO, RNSharedElementCaptureModeDefault, 11, 9, 3)
+      RNSEKey(11, 42, 8, NO, RNSharedElementCaptureModeDefault, 0, 11, 9, 3)
     );
     RNSEAssertDifferent(
       base,
-      RNSEKey(11, 42, 7, YES, RNSharedElementCaptureModeDefault, 11, 9, 3)
+      RNSEKey(11, 42, 7, YES, RNSharedElementCaptureModeDefault, 0, 11, 9, 3)
     );
     RNSEAssertDifferent(
       base,
-      RNSEKey(11, 42, 7, NO, RNSharedElementCaptureModeHierarchy, 11, 9, 3)
+      RNSEKey(11, 42, 7, NO, RNSharedElementCaptureModeHierarchy, 0, 11, 9, 3)
     );
     RNSEAssertDifferent(
       base,
-      RNSEKey(11, 42, 7, NO, RNSharedElementCaptureModeChrome, 11, 9, 3)
+      RNSEKey(11, 42, 7, NO, RNSharedElementCaptureModeChrome, 0, 11, 9, 3)
     );
     RNSEAssertDifferent(
       base,
-      RNSEKey(11, 42, 7, NO, RNSharedElementCaptureModeDefault, 12, 9, 3)
+      RNSEKey(11, 42, 7, NO, RNSharedElementCaptureModeDefault, 0, 12, 9, 3)
     );
     RNSEAssertDifferent(
       base,
-      RNSEKey(11, 42, 7, NO, RNSharedElementCaptureModeDefault, 11, 10, 3)
+      RNSEKey(11, 42, 7, NO, RNSharedElementCaptureModeDefault, 0, 11, 10, 3)
     );
     RNSEAssertDifferent(
       base,
-      RNSEKey(11, 42, 7, NO, RNSharedElementCaptureModeDefault, 11, 9, 4)
+      RNSEKey(11, 42, 7, NO, RNSharedElementCaptureModeDefault, 0, 11, 9, 4)
+    );
+    RNSEAssertDifferent(
+      base,
+      RNSEKey(
+        11, 42, 7, NO, RNSharedElementCaptureModeDefault, 2000000, 11, 9, 3
+      )
     );
   }
   return 0;

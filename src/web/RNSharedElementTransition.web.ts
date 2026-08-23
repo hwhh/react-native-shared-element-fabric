@@ -22,15 +22,16 @@ export class RNSharedElementTransition {
   ] = [
     new RNSharedElementTransitionItem(
       RNSharedElementNodeManager.getInstance(),
-      "start"
+      "start",
     ),
     new RNSharedElementTransitionItem(
       RNSharedElementNodeManager.getInstance(),
-      "end"
+      "end",
     ),
   ];
   public animation: RNSharedElementAnimation = RNSharedElementAnimation.Move;
-  public moveContent: RNSharedElementMoveContent = RNSharedElementMoveContent.Start;
+  public moveContent: RNSharedElementMoveContent =
+    RNSharedElementMoveContent.Start;
   public resize: RNSharedElementResize = RNSharedElementResize.Auto;
   public align: RNSharedElementAlign = RNSharedElementAlign.Auto;
   public nodePosition: number = 0;
@@ -51,7 +52,7 @@ export class RNSharedElementTransition {
   public setNode(
     end: boolean,
     node: RNSharedElementNodeConfig | null,
-    ancestor: RNSharedElementNodeConfig | null
+    ancestor: RNSharedElementNodeConfig | null,
   ) {
     this.items[end ? 1 : 0].node =
       node && ancestor
@@ -63,7 +64,8 @@ export class RNSharedElementTransition {
               ? RNSharedElementCaptureMode.Chrome
               : node.captureMode === RNSharedElementCaptureMode.Hierarchy
                 ? RNSharedElementCaptureMode.Hierarchy
-                : RNSharedElementCaptureMode.Default
+                : RNSharedElementCaptureMode.Default,
+            node.hierarchyCapturePixelBudget,
           )
         : null;
   }
@@ -103,7 +105,7 @@ export class RNSharedElementTransition {
       this.moveContent === RNSharedElementMoveContent.End,
       this.items[0].node != null,
       this.items[1].node != null,
-      index === 1
+      index === 1,
     );
   }
 
@@ -175,7 +177,7 @@ export class RNSharedElementTransition {
       ? RNSharedElementContent.getLayout(
           startLayout,
           startContent,
-          startStyle.style.backgroundSize
+          startStyle.style.backgroundSize,
         )
       : startLayout;
     //CGRect startVisibleLayout = startStyle ? [self normalizeLayout:[startItem visibleLayoutForAncestor:startAncestor] ancestor:startAncestor] : CGRectZero;
@@ -187,7 +189,7 @@ export class RNSharedElementTransition {
       ? RNSharedElementContent.getLayout(
           endLayout,
           endContent || startContent,
-          endStyle.style.backgroundSize
+          endStyle.style.backgroundSize,
         )
       : endLayout;
 
@@ -200,18 +202,18 @@ export class RNSharedElementTransition {
       interpolatedLayout = RNSharedElementStyle.getInterpolatedLayout(
         startLayout,
         endLayout,
-        nodePosition
+        nodePosition,
       );
       // interpolatedClipInsets = getInterpolatedClipInsets(parentLayout, startClipInsets, startClippedLayout, endClipInsets, endClippedLayout, mNodePosition);
       interpolatedStyle = RNSharedElementStyle.getInterpolatedStyle(
         startStyle,
         endStyle,
-        nodePosition
+        nodePosition,
       );
       interpolatedContentLayout = RNSharedElementStyle.getInterpolatedLayout(
         startContentLayout,
         endContentLayout,
-        nodePosition
+        nodePosition,
       );
     } else if (startStyle) {
       interpolatedLayout = startLayout;
@@ -237,7 +239,7 @@ export class RNSharedElementTransition {
         interpolatedContentLayout,
         startLayout,
         startContent,
-        startOpacity
+        startOpacity,
       );
     }
     if (renderEnd) {
@@ -252,7 +254,7 @@ export class RNSharedElementTransition {
         interpolatedContentLayout,
         endLayout,
         endContent,
-        endOpacity
+        endOpacity,
       );
     }
   }
@@ -264,7 +266,7 @@ export class RNSharedElementTransition {
     interpolatedContentLayout: Rect,
     originalLayout: Rect,
     content: RNSharedElementContent | null,
-    opacity: number
+    opacity: number,
   ) {
     // Find / create view
     let view = this.views[index];

@@ -202,6 +202,9 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
 
     boolean isParent = nodeMap.hasKey("isParent") && nodeMap.getBoolean("isParent");
     int captureMode = nodeMap.hasKey("captureMode") ? nodeMap.getInt("captureMode") : 0;
+    int hierarchyCapturePixelBudget = nodeMap.hasKey("hierarchyCapturePixelBudget")
+        ? nodeMap.getInt("hierarchyCapturePixelBudget")
+        : 0;
     // Frozen: nodeStyle is a JSON-encoded string under Fabric codegen.
     String nodeStyleJson = nodeMap.hasKey("nodeStyle") ? nodeMap.getString("nodeStyle") : null;
     ReadableMap styleConfig = jsonToReadableMap(nodeStyleJson);
@@ -226,6 +229,7 @@ public class RNSharedElementTransitionManager extends SimpleViewManager<RNShared
         nodeView,
         isParent,
         captureMode,
+        hierarchyCapturePixelBudget,
         ancestorSurfaceId,
         ancestorHandle,
         ancestorGeneration,
