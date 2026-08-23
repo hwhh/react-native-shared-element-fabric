@@ -6,6 +6,19 @@ All notable changes to this fork are documented here. This project adheres to
 `0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
+## [Unreleased]
+
+### Added
+
+- `hierarchyCapturePixelBudget` bounds explicit hierarchy snapshots per node.
+  The default scene-backdrop budget is 2,097,152 pixels (8 MiB at RGBA8),
+  while semantic captures keep the existing 4,194,304-pixel ceiling.
+
+### Changed
+
+- iOS reuses the hierarchy model-layer fallback it already rendered instead of
+  drawing the full scene a third time when hierarchy replay is blank.
+
 ## [0.9.0-rc0-fabric.11] - 2026-07-31
 
 ### Fixed
