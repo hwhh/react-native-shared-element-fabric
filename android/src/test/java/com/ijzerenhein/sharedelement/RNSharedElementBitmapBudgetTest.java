@@ -40,6 +40,22 @@ public class RNSharedElementBitmapBudgetTest {
   }
 
   @Test
+  public void honorsAnOptInHierarchyPixelBudgetWithoutRaisingTheHardCap() {
+    RNSharedElementBitmapBudget.Size twoMegapixels =
+        RNSharedElementBitmapBudget.fit(1_290, 2_796, 1_290, 2_796, 2_000_000L);
+    RNSharedElementBitmapBudget.Size oversizedRequest =
+        RNSharedElementBitmapBudget.fit(12_000, 9_000, 12_000, 9_000, 8_000_000L);
+    RNSharedElementBitmapBudget.Size defaultRequest =
+        RNSharedElementBitmapBudget.fit(1_290, 2_796, 1_290, 2_796, 0L);
+
+    assertTrue(twoMegapixels.pixels() <= 2_000_000L);
+    assertTrue(oversizedRequest.pixels() <= RNSharedElementBitmapBudget.MAX_PIXELS);
+    assertEquals(1_290, defaultRequest.width);
+    assertEquals(2_796, defaultRequest.height);
+    assertEquals(2_097_152L, RNSharedElementBitmapBudget.DEFAULT_HIERARCHY_PIXELS);
+  }
+
+  @Test
   public void snapshotBudgetSupersamplesSmallEndpointsForGrowth() {
     RNSharedElementBitmapBudget.Size small =
         RNSharedElementBitmapBudget.fitSnapshot(288, 288);

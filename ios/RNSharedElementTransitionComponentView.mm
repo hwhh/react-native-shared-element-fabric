@@ -91,6 +91,7 @@ static const std::string& RNSEHubIdFromProps(
   int _appliedMountGeneration[4];
   BOOL _appliedIsParent[4];
   int _appliedCaptureMode[4];
+  int _appliedHierarchyCapturePixelBudget[4];
   int _appliedAncestorSurfaceId[4];
   int _appliedAncestorHandle[4];
   int _appliedAncestorMountGeneration[4];
@@ -130,6 +131,7 @@ static const std::string& RNSEHubIdFromProps(
   _appliedMountGeneration[slot] = -1;
   _appliedIsParent[slot] = NO;
   _appliedCaptureMode[slot] = -1;
+  _appliedHierarchyCapturePixelBudget[slot] = -1;
   _appliedAncestorSurfaceId[slot] = -1;
   _appliedAncestorHandle[slot] = -1;
   _appliedAncestorMountGeneration[slot] = -1;
@@ -313,6 +315,7 @@ static const std::string& RNSEHubIdFromProps(
        mountGeneration:(int)newProps.startNode.node.mountGeneration
               isParent:newProps.startNode.node.isParent
            captureMode:(int)newProps.startNode.node.captureMode
+hierarchyCapturePixelBudget:(int)newProps.startNode.node.hierarchyCapturePixelBudget
               nodeStyle:newProps.startNode.node.nodeStyle
      ancestorSurfaceId:(int)newProps.startNode.ancestor.surfaceId
         ancestorHandle:(int)newProps.startNode.ancestor.nodeHandle
@@ -323,6 +326,7 @@ ancestorMountGeneration:(int)newProps.startNode.ancestor.mountGeneration];
        mountGeneration:(int)newProps.startNode.ancestor.mountGeneration
               isParent:newProps.startNode.ancestor.isParent
            captureMode:(int)newProps.startNode.ancestor.captureMode
+hierarchyCapturePixelBudget:(int)newProps.startNode.ancestor.hierarchyCapturePixelBudget
               nodeStyle:newProps.startNode.ancestor.nodeStyle
      ancestorSurfaceId:0
         ancestorHandle:0
@@ -333,6 +337,7 @@ ancestorMountGeneration:0];
        mountGeneration:(int)newProps.endNode.node.mountGeneration
               isParent:newProps.endNode.node.isParent
            captureMode:(int)newProps.endNode.node.captureMode
+hierarchyCapturePixelBudget:(int)newProps.endNode.node.hierarchyCapturePixelBudget
               nodeStyle:newProps.endNode.node.nodeStyle
      ancestorSurfaceId:(int)newProps.endNode.ancestor.surfaceId
         ancestorHandle:(int)newProps.endNode.ancestor.nodeHandle
@@ -343,6 +348,7 @@ ancestorMountGeneration:(int)newProps.endNode.ancestor.mountGeneration];
        mountGeneration:(int)newProps.endNode.ancestor.mountGeneration
               isParent:newProps.endNode.ancestor.isParent
            captureMode:(int)newProps.endNode.ancestor.captureMode
+hierarchyCapturePixelBudget:(int)newProps.endNode.ancestor.hierarchyCapturePixelBudget
               nodeStyle:newProps.endNode.ancestor.nodeStyle
      ancestorSurfaceId:0
         ancestorHandle:0
@@ -358,12 +364,15 @@ static bool RNSEEndpointPropsEqual(const TEndpoint& a, const TEndpoint& b)
     a.node.mountGeneration == b.node.mountGeneration &&
     a.node.isParent == b.node.isParent &&
     a.node.captureMode == b.node.captureMode &&
+    a.node.hierarchyCapturePixelBudget == b.node.hierarchyCapturePixelBudget &&
     a.node.nodeStyle == b.node.nodeStyle &&
     a.ancestor.nodeHandle == b.ancestor.nodeHandle &&
     a.ancestor.surfaceId == b.ancestor.surfaceId &&
     a.ancestor.mountGeneration == b.ancestor.mountGeneration &&
     a.ancestor.isParent == b.ancestor.isParent &&
     a.ancestor.captureMode == b.ancestor.captureMode &&
+    a.ancestor.hierarchyCapturePixelBudget ==
+      b.ancestor.hierarchyCapturePixelBudget &&
     a.ancestor.nodeStyle == b.ancestor.nodeStyle;
 }
 
@@ -422,6 +431,7 @@ static bool RNSEOnlyNodePositionChanged(
        mountGeneration:(int)mountGeneration
               isParent:(BOOL)isParent
            captureMode:(int)captureMode
+hierarchyCapturePixelBudget:(int)hierarchyCapturePixelBudget
               nodeStyle:(const std::string&)nodeStyle
      ancestorSurfaceId:(int)ancestorSurfaceId
         ancestorHandle:(int)ancestorHandle
@@ -432,6 +442,8 @@ ancestorMountGeneration:(int)ancestorMountGeneration
       mountGeneration == _appliedMountGeneration[slot] &&
       isParent == _appliedIsParent[slot] &&
       captureMode == _appliedCaptureMode[slot] &&
+      hierarchyCapturePixelBudget ==
+        _appliedHierarchyCapturePixelBudget[slot] &&
       nodeStyle == _appliedNodeStyle[slot] &&
       ancestorSurfaceId == _appliedAncestorSurfaceId[slot] &&
       ancestorHandle == _appliedAncestorHandle[slot] &&
@@ -459,6 +471,7 @@ ancestorMountGeneration:(int)ancestorMountGeneration
       mountGeneration:(int32_t)mountGeneration
       isParent:isParent
       captureMode:(RNSharedElementCaptureMode)captureMode
+      hierarchyCapturePixelBudget:(int32_t)hierarchyCapturePixelBudget
       ancestorSurfaceId:(int32_t)ancestorSurfaceId
       ancestorTag:(int32_t)ancestorHandle
       ancestorGeneration:(int32_t)ancestorMountGeneration];
@@ -473,6 +486,7 @@ ancestorMountGeneration:(int)ancestorMountGeneration
   _appliedMountGeneration[slot] = mountGeneration;
   _appliedIsParent[slot] = isParent;
   _appliedCaptureMode[slot] = captureMode;
+  _appliedHierarchyCapturePixelBudget[slot] = hierarchyCapturePixelBudget;
   _appliedNodeStyle[slot] = nodeStyle;
   _appliedAncestorSurfaceId[slot] = ancestorSurfaceId;
   _appliedAncestorHandle[slot] = ancestorHandle;

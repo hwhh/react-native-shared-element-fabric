@@ -18,6 +18,8 @@ export type SharedElementNode = {
   isParent: boolean;
   /** Native endpoint capture policy. Defaults to semantic node capture. */
   captureMode?: SharedElementCaptureMode;
+  /** Pixel ceiling for hierarchy capture. Zero or absent keeps the default. */
+  hierarchyCapturePixelBudget?: number;
   /** @deprecated Internal compatibility data; native endpoint hosts supersede it. */
   parentInstance?: SharedElementParentInstance;
 };

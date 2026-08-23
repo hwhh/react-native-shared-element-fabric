@@ -224,6 +224,7 @@ package, which does not own the deterministic native-stack handoff described her
   `RNSharedElementSpec`, which now includes the hub component and the transition's `hubId`
   prop); Android currently accepts and ignores `hubId` (per-plane progress remains the
   Android path).
+
 - **Build settings.** The iOS deployment target is **16.4** and C++ is **C++20**, matching
   Expo SDK 57 / React Native 0.86.
 - **Fabric-only package.** Paper managers and build fallbacks are not part of the
@@ -408,12 +409,13 @@ The `<SharedElement>` component accepts a single child and returns a `node` to i
 
 #### Props
 
-| Property        | Type                       | Description                                                                                     |
-| --------------- | -------------------------- | ----------------------------------------------------------------------------------------------- |
-| `children`      | `element`                  | A single child component, which must map to a real view in the native view hierarchy            |
-| `onNode`        | `function`                 | Event handler that sets or unsets the node-handle                                               |
-| `captureMode`   | `"default" \| "hierarchy" \| "chrome"` | Semantic capture, fixed-geometry hierarchy backdrop, or style-only surface capture |
-| `View props...` |                            | Other props supported by View                                                                   |
+| Property                      | Type                                   | Description                                                                          |
+| ----------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------ |
+| `children`                    | `element`                              | A single child component, which must map to a real view in the native view hierarchy |
+| `onNode`                      | `function`                             | Event handler that sets or unsets the node-handle                                    |
+| `captureMode`                 | `"default" \| "hierarchy" \| "chrome"` | Semantic capture, fixed-geometry hierarchy backdrop, or style-only surface capture   |
+| `hierarchyCapturePixelBudget` | `number`                               | Optional hierarchy-only raster ceiling; ignored by semantic and chrome capture       |
+| `View props...`               |                                        | Other props supported by View                                                        |
 
 `nodeFromRef(ref)` returns a `SharedElementNode` handle for an arbitrary view ref, used to
 supply the `ancestor` for a start/end node.
@@ -424,6 +426,11 @@ image, amount, or avatar that should remain visible over the moving surface. It 
 normal `<SharedElement>` endpoint rule: measurement and style come from the single resolved
 child, while visibility belongs to the wrapper host. Put the surface background, radius,
 border, and shadow on that child.
+
+Hierarchy backdrops default to 2,097,152 ARGB pixels (8 MiB), because their contract is a
+fixed-geometry scene that is never magnified. Set `hierarchyCapturePixelBudget` to a lower
+ceiling for cheaper captures, or up to the immutable 4,194,304-pixel (16 MiB) hard cap.
+Semantic captures retain the full hard cap and ignore this property.
 
 ### SharedElementTransition
 

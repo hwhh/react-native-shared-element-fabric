@@ -190,10 +190,7 @@ describe("native component contracts", () => {
       "src/specs/RNSharedElementTransitionNativeComponent.ts",
       "utf8",
     );
-    const props = readFileSync(
-      "src/internal/transitionProps.ts",
-      "utf8",
-    );
+    const props = readFileSync("src/internal/transitionProps.ts", "utf8");
     const iosComponent = readFileSync(
       "ios/RNSharedElementTransitionComponentView.mm",
       "utf8",
@@ -219,10 +216,7 @@ describe("native component contracts", () => {
       "src/internal/SharedElementTransitionRenderer.tsx",
       "utf8",
     );
-    const webNode = readFileSync(
-      "src/web/RNSharedElementNode.web.ts",
-      "utf8",
-    );
+    const webNode = readFileSync("src/web/RNSharedElementNode.web.ts", "utf8");
     const webContent = readFileSync(
       "src/web/RNSharedElementContent.web.ts",
       "utf8",
@@ -233,11 +227,13 @@ describe("native component contracts", () => {
     );
 
     expect(spec).toContain("captureMode: Int32");
-    expect(props).toContain(
-      'nativeCaptureMode[node.captureMode ?? "default"]',
-    );
+    expect(spec).toContain("hierarchyCapturePixelBudget: Int32");
+    expect(props).toContain('nativeCaptureMode[node.captureMode ?? "default"]');
     expect(iosComponent).toContain(
       "captureMode:(RNSharedElementCaptureMode)captureMode",
+    );
+    expect(iosComponent).toContain(
+      "hierarchyCapturePixelBudget:(int32_t)hierarchyCapturePixelBudget",
     );
     expect(iosNode).toContain(
       "_nodeKey.captureMode == RNSharedElementCaptureModeHierarchy",
@@ -250,7 +246,13 @@ describe("native component contracts", () => {
     expect(androidManager).toContain(
       'nodeMap.hasKey("captureMode") ? nodeMap.getInt("captureMode") : 0',
     );
+    expect(androidManager).toContain(
+      'nodeMap.hasKey("hierarchyCapturePixelBudget")',
+    );
     expect(androidKey).toContain("captureMode == other.captureMode");
+    expect(androidKey).toContain(
+      "hierarchyCapturePixelBudget == other.hierarchyCapturePixelBudget",
+    );
     expect(androidContent).toContain(
       "captureMode == RNSharedElementCaptureMode.HIERARCHY",
     );
@@ -260,15 +262,12 @@ describe("native component contracts", () => {
     expect(androidContent).toContain(
       "captureSnapshot(view, RNSharedElementContentMetadata.leafSnapshot())",
     );
-    expect(androidContent).toContain(
-      "RNSharedElementContentMetadata.plain()",
-    );
+    expect(androidContent).toContain("RNSharedElementContentMetadata.plain()");
     expect(androidContent).toMatch(
       /RNSharedElementCaptureMode\.CHROME[\s\S]*new RNSharedElementContent\(\s*null,\s*view\.getWidth\(\),\s*view\.getHeight\(\)/,
     );
-    expect(androidNode).toContain(
-      "RNSharedElementContent.capture(view, mResolveStyle, mKey.captureMode)",
-    );
+    expect(androidNode).toContain("RNSharedElementContent.capture(");
+    expect(androidNode).toContain("mKey.hierarchyCapturePixelBudget");
     expect(androidNode).toContain(
       "RNSharedElementContent.isReady(view, mKey.captureMode)",
     );
@@ -279,7 +278,7 @@ describe("native component contracts", () => {
     expect(webContent).toContain("cloneNode(");
     expect(webContent).toContain('clone.style.backgroundImage = "none"');
     expect(webManager).toContain(
-      "`${isParent ? 1 : 0}:${captureMode}:${this.identityFor(",
+      "`${isParent ? 1 : 0}:${captureMode}:${hierarchyCapturePixelBudget}:${this.identityFor(",
     );
   });
 
@@ -328,9 +327,7 @@ describe("native component contracts", () => {
     expect(iosResolution).toContain(
       "_sourceView.subviews.count == 1 ? _sourceView.subviews.firstObject : _sourceView",
     );
-    expect(iosResolution).not.toContain(
-      "RNSharedElementCaptureModeChrome",
-    );
+    expect(iosResolution).not.toContain("RNSharedElementCaptureModeChrome");
 
     const androidResolution = androidNode.slice(
       androidNode.indexOf("View getResolvedView()"),
@@ -373,26 +370,23 @@ describe("native component contracts", () => {
       ),
       iosNode.indexOf("RNSharedElementContent* content;"),
     );
-    expect(iosCapture).toContain(
-      "index < _contentRequests.count; index++",
-    );
+    expect(iosCapture).toContain("index < _contentRequests.count; index++");
     expect(iosCapture).toContain("RNSharedElementCaptureChrome()");
     expect(iosCapture).toContain("didLoadContent:contents[index]");
 
     const androidCapture = androidNode.slice(
+      androidNode.indexOf("ArrayList<RNSharedElementContent> captures ="),
       androidNode.indexOf(
-        "ArrayList<RNSharedElementContent> captures =",
+        "// Notify callbacks",
+        androidNode.indexOf("ArrayList<RNSharedElementContent> captures ="),
       ),
-      androidNode.indexOf("// Notify callbacks", androidNode.indexOf(
-        "ArrayList<RNSharedElementContent> captures =",
-      )),
     );
     expect(androidCapture).toContain(
       "index < mContentRequests.size(); index++",
     );
-    expect(androidCapture).toContain(
-      "RNSharedElementContent.capture(view, mResolveStyle, mKey.captureMode)",
-    );
+    expect(androidCapture).toContain("RNSharedElementContent.capture(");
+    expect(androidCapture).toContain("mKey.captureMode");
+    expect(androidCapture).toContain("mKey.hierarchyCapturePixelBudget");
   });
 
   it("retains only ready native captures and optionally refreshes attached END symmetrically", () => {
@@ -499,9 +493,7 @@ describe("native component contracts", () => {
     expect(androidTransition).toContain(
       "if (visibilityPolicyChanged) updateNodeVisibility()",
     );
-    expect(androidTransition).toContain(
-      "nextConcealEnd != mConcealEnd",
-    );
+    expect(androidTransition).toContain("nextConcealEnd != mConcealEnd");
   });
 
   it("mirrors endpoint conceal policies on the historical web renderer", () => {
@@ -519,9 +511,7 @@ describe("native component contracts", () => {
     expect(webTransition).toContain(
       'item.name === "start" && !this.concealStart',
     );
-    expect(webTransition).toContain(
-      'item.name === "end" && !this.concealEnd',
-    );
+    expect(webTransition).toContain('item.name === "end" && !this.concealEnd');
     expect(webView).toContain("transition.concealStart = concealStart");
     expect(webView).toContain("transition.concealEnd = concealEnd");
   });
@@ -578,9 +568,7 @@ describe("native component contracts", () => {
 
     expect(host).toContain("CGFloat _requestedOpacity");
     expect(host).toContain("- (CGFloat)rnse_requestedOpacity");
-    expect(host).toContain(
-      "_requestedOpacity = (CGFloat)newViewProps.opacity",
-    );
+    expect(host).toContain("_requestedOpacity = (CGFloat)newViewProps.opacity");
     expect(host).toContain("RNSharedElementSetOpacityWithoutActions");
     expect(host).toContain(
       "RNSharedElementSetOpacityWithoutActions(self.layer, 0.0f)",

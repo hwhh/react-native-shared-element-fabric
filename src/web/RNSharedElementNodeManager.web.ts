@@ -1,8 +1,5 @@
 import { RNSharedElementNode } from "./RNSharedElementNode.web";
-import type {
-  RNSharedElementCaptureMode,
-  IHTMLElement,
-} from "./types";
+import type { RNSharedElementCaptureMode, IHTMLElement } from "./types";
 
 export class RNSharedElementNodeManager {
   private nodes = new Map<HTMLElement, Map<string, RNSharedElementNode>>();
@@ -21,10 +18,11 @@ export class RNSharedElementNodeManager {
     domNode: IHTMLElement,
     isParent: boolean,
     ancestorDomNode: IHTMLElement,
-    captureMode: RNSharedElementCaptureMode
+    captureMode: RNSharedElementCaptureMode,
+    hierarchyCapturePixelBudget: number,
   ): RNSharedElementNode {
-    const cacheKey = `${isParent ? 1 : 0}:${captureMode}:${this.identityFor(
-      ancestorDomNode
+    const cacheKey = `${isParent ? 1 : 0}:${captureMode}:${hierarchyCapturePixelBudget}:${this.identityFor(
+      ancestorDomNode,
     )}`;
     let nodeMap = this.nodes.get(domNode);
     let node = nodeMap?.get(cacheKey);
@@ -37,7 +35,8 @@ export class RNSharedElementNodeManager {
       isParent,
       ancestorDomNode,
       captureMode,
-      cacheKey
+      hierarchyCapturePixelBudget,
+      cacheKey,
     );
     if (!nodeMap) {
       nodeMap = new Map();

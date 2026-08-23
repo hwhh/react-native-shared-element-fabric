@@ -51,7 +51,8 @@ final class RNSharedElementContent {
   static RNSharedElementContent capture(
           View view,
           RNSharedElementStyle style,
-          RNSharedElementCaptureMode captureMode) {
+          RNSharedElementCaptureMode captureMode,
+          int hierarchyCapturePixelBudget) {
     if (!hasDimensions(view)) return null;
     if (captureMode == RNSharedElementCaptureMode.CHROME) {
       // Geometry and metadata remain valid, but the content plane owns no
@@ -66,7 +67,11 @@ final class RNSharedElementContent {
     }
     if (!isReady(view, captureMode)) return null;
     if (captureMode == RNSharedElementCaptureMode.HIERARCHY) {
-      return captureSnapshot(view, RNSharedElementContentMetadata.leafSnapshot(), false);
+      return captureSnapshot(
+              view,
+              RNSharedElementContentMetadata.leafSnapshot(),
+              false,
+              hierarchyCapturePixelBudget);
     }
 
     if (view instanceof ReactImageView || view instanceof GenericDraweeView) {
@@ -261,13 +266,29 @@ final class RNSharedElementContent {
           View view,
           RNSharedElementContentMetadata metadata,
           boolean growthHeadroom) {
+    return captureSnapshot(view, metadata, growthHeadroom, 0);
+  }
+
+  @Nullable
+  private static RNSharedElementContent captureSnapshot(
+          View view,
+          RNSharedElementContentMetadata metadata,
+          boolean growthHeadroom,
+          int hierarchyCapturePixelBudget) {
     int width = view.getWidth();
     int height = view.getHeight();
     // Element endpoints get growth headroom (magnified flights land crisp);
     // hierarchy/backdrop captures never magnify and stay 1:1.
     RNSharedElementBitmapBudget.Size captureSize = growthHeadroom
             ? RNSharedElementBitmapBudget.fitSnapshot(width, height)
-            : RNSharedElementBitmapBudget.fit(width, height, width, height);
+            : RNSharedElementBitmapBudget.fit(
+                    width,
+                    height,
+                    width,
+                    height,
+                    hierarchyCapturePixelBudget > 0
+                            ? hierarchyCapturePixelBudget
+                            : RNSharedElementBitmapBudget.DEFAULT_HIERARCHY_PIXELS);
     Bitmap bitmap = createBitmap(captureSize.width, captureSize.height);
     if (bitmap == null) return null;
     try {

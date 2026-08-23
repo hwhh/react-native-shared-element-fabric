@@ -2,6 +2,7 @@ import * as React from "react";
 import type { ViewProps } from "react-native";
 
 import { RNSharedElementHostView } from "./RNSharedElementHostView";
+import { normalizeHierarchyCapturePixelBudget } from "./internal/capturePixelBudget";
 import type { SharedElementNodeEvent } from "./specs/RNSharedElementHostNativeComponent";
 import type { SharedElementCaptureMode, SharedElementNode } from "./types";
 
@@ -18,7 +19,15 @@ export type SharedElementProps = ViewProps &
      * elements should keep the default semantic node capture.
      */
     captureMode?: SharedElementCaptureMode;
+    /** Optional pixel ceiling for `hierarchy` snapshots; other modes ignore it. */
+    hierarchyCapturePixelBudget?: number;
   }>;
+
+function hierarchyCapturePixelBudget(props: SharedElementProps): number {
+  return props.captureMode === "hierarchy"
+    ? normalizeHierarchyCapturePixelBudget(props.hierarchyCapturePixelBudget)
+    : 0;
+}
 
 export class SharedElement extends React.PureComponent<SharedElementProps> {
   private hostRef: React.ElementRef<typeof RNSharedElementHostView> | null =
@@ -33,7 +42,11 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
     if (previous.onNode !== this.props.onNode && this.node) {
       previous.onNode?.(null);
     }
-    if (previous.captureMode !== this.props.captureMode) {
+    if (
+      previous.captureMode !== this.props.captureMode ||
+      hierarchyCapturePixelBudget(previous) !==
+        hierarchyCapturePixelBudget(this.props)
+    ) {
       this.updateNode();
     } else if (previous.onNode !== this.props.onNode && this.node) {
       this.props.onNode?.(this.node);
@@ -49,7 +62,9 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
       this.node?.nodeHandle === node?.nodeHandle &&
       this.node?.surfaceId === node?.surfaceId &&
       this.node?.mountGeneration === node?.mountGeneration &&
-      this.node?.captureMode === node?.captureMode
+      this.node?.captureMode === node?.captureMode &&
+      this.node?.hierarchyCapturePixelBudget ===
+        node?.hierarchyCapturePixelBudget
     ) {
       return;
     }
@@ -71,6 +86,7 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
       mountGeneration: registration.mountGeneration,
       isParent: true,
       captureMode: this.props.captureMode ?? "default",
+      hierarchyCapturePixelBudget: hierarchyCapturePixelBudget(this.props),
       // Fabric can flatten a styled empty child into this host. Preserve the
       // declarative child props as a platform-neutral capture fallback.
       parentInstance: this,
@@ -116,7 +132,7 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
         ? registration
         : null;
     this.registrationHostRef = this.registration
-      ? this.hostRef ?? this.registrationHostRef
+      ? (this.hostRef ?? this.registrationHostRef)
       : null;
     this.updateNode();
   };
@@ -125,6 +141,7 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
     const {
       onNode: _onNode,
       captureMode: _captureMode,
+      hierarchyCapturePixelBudget: _hierarchyCapturePixelBudget,
       children,
       ...viewProps
     } = this.props;

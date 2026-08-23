@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) int32_t mountGeneration;
 @property (nonatomic, readonly) BOOL isParent;
 @property (nonatomic, readonly) RNSharedElementCaptureMode captureMode;
+@property (nonatomic, readonly) int32_t hierarchyCapturePixelBudget;
 @property (nonatomic, readonly) int32_t ancestorSurfaceId;
 @property (nonatomic, readonly) int32_t ancestorTag;
 @property (nonatomic, readonly) int32_t ancestorGeneration;
@@ -20,6 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
                    mountGeneration:(int32_t)mountGeneration
                           isParent:(BOOL)isParent
                        captureMode:(RNSharedElementCaptureMode)captureMode
+       hierarchyCapturePixelBudget:(int32_t)hierarchyCapturePixelBudget
                  ancestorSurfaceId:(int32_t)ancestorSurfaceId
                        ancestorTag:(int32_t)ancestorTag
                 ancestorGeneration:(int32_t)ancestorGeneration NS_DESIGNATED_INITIALIZER;

@@ -18,6 +18,7 @@ export type RNSharedElementNodeConfig = {
   nodeHandle: IHTMLElement;
   isParent: boolean;
   captureMode: number;
+  hierarchyCapturePixelBudget: number;
   nodeStyle: Readonly<Record<string, unknown>>;
 };
 

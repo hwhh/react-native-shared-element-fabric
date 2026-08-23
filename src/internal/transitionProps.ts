@@ -10,6 +10,7 @@ import type {
   SharedElementNode,
   SharedElementResize,
 } from "../types";
+import { normalizeHierarchyCapturePixelBudget } from "./capturePixelBudget";
 
 export type PreparedSharedElementNode = Readonly<{
   nodeHandle: number;
@@ -17,6 +18,7 @@ export type PreparedSharedElementNode = Readonly<{
   mountGeneration: number;
   isParent: boolean;
   captureMode: number;
+  hierarchyCapturePixelBudget: number;
   nodeStyle: string;
 }>;
 
@@ -183,6 +185,7 @@ export function prepareNode(
       mountGeneration: 0,
       isParent: false,
       captureMode: nativeCaptureMode.default,
+      hierarchyCapturePixelBudget: 0,
       nodeStyle: "",
     };
   }
@@ -193,6 +196,10 @@ export function prepareNode(
     mountGeneration: node.mountGeneration ?? 0,
     isParent: node.isParent,
     captureMode: nativeCaptureMode[node.captureMode ?? "default"],
+    hierarchyCapturePixelBudget:
+      node.captureMode === "hierarchy"
+        ? normalizeHierarchyCapturePixelBudget(node.hierarchyCapturePixelBudget)
+        : 0,
     nodeStyle:
       platform === "android" || platform === "ios"
         ? JSON.stringify(nativeNodeStyle(node))

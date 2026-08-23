@@ -4,6 +4,7 @@ import type { ViewProps } from "react-native";
 
 import { nodeFromRef } from "./nodeFromRef";
 import type { NativeNodeRef } from "./nodeFromRef";
+import { normalizeHierarchyCapturePixelBudget } from "./internal/capturePixelBudget";
 import type { SharedElementCaptureMode, SharedElementNode } from "./types";
 
 export { nodeFromRef } from "./nodeFromRef";
@@ -13,7 +14,14 @@ export type SharedElementProps = ViewProps &
     children: React.ReactNode;
     onNode?: (node: SharedElementNode | null) => void;
     captureMode?: SharedElementCaptureMode;
+    hierarchyCapturePixelBudget?: number;
   }>;
+
+function hierarchyCapturePixelBudget(props: SharedElementProps): number {
+  return props.captureMode === "hierarchy"
+    ? normalizeHierarchyCapturePixelBudget(props.hierarchyCapturePixelBudget)
+    : 0;
+}
 
 export class SharedElement extends React.PureComponent<SharedElementProps> {
   private hostRef: React.ElementRef<typeof View> | null = null;
@@ -23,7 +31,11 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
     if (previous.onNode !== this.props.onNode && this.node) {
       previous.onNode?.(null);
     }
-    if (previous.captureMode !== this.props.captureMode) {
+    if (
+      previous.captureMode !== this.props.captureMode ||
+      hierarchyCapturePixelBudget(previous) !==
+        hierarchyCapturePixelBudget(this.props)
+    ) {
       this.updateNode();
     } else if (previous.onNode !== this.props.onNode && this.node) {
       this.props.onNode?.(this.node);
@@ -39,7 +51,9 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
       this.node?.nodeHandle === node?.nodeHandle &&
       this.node?.surfaceId === node?.surfaceId &&
       this.node?.mountGeneration === node?.mountGeneration &&
-      this.node?.captureMode === node?.captureMode
+      this.node?.captureMode === node?.captureMode &&
+      this.node?.hierarchyCapturePixelBudget ===
+        node?.hierarchyCapturePixelBudget
     ) {
       return;
     }
@@ -54,6 +68,9 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
         ? {
             ...node,
             captureMode: this.props.captureMode ?? "default",
+            hierarchyCapturePixelBudget: hierarchyCapturePixelBudget(
+              this.props,
+            ),
           }
         : null,
     );
@@ -68,6 +85,7 @@ export class SharedElement extends React.PureComponent<SharedElementProps> {
     const {
       onNode: _onNode,
       captureMode: _captureMode,
+      hierarchyCapturePixelBudget: _hierarchyCapturePixelBudget,
       children,
       ...viewProps
     } = this.props;

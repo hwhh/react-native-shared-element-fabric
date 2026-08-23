@@ -1,16 +1,13 @@
 import { RNSharedElementContent } from "./RNSharedElementContent.web";
 import { RNSharedElementStyle } from "./RNSharedElementStyle.web";
 import { Rect } from "./Rect.web";
-import {
-  RNSharedElementCaptureMode,
-  type IHTMLElement,
-} from "./types";
+import { RNSharedElementCaptureMode, type IHTMLElement } from "./types";
 
 export type RNSharedElementNodeStyleCallback = (
-  value: RNSharedElementStyle
+  value: RNSharedElementStyle,
 ) => void;
 export type RNSharedElementNodeContentCallback = (
-  value: RNSharedElementContent
+  value: RNSharedElementContent,
 ) => void;
 
 export class RNSharedElementNode {
@@ -18,6 +15,7 @@ export class RNSharedElementNode {
   public readonly ancestorDomNode: IHTMLElement;
   public readonly isParent: boolean;
   public readonly captureMode: RNSharedElementCaptureMode;
+  public readonly hierarchyCapturePixelBudget: number;
   public readonly cacheKey: string;
   private hideRefCount: number = 0;
   private hideOpacity: string | null = null;
@@ -32,12 +30,14 @@ export class RNSharedElementNode {
     isParent: boolean,
     ancestorDomNode: IHTMLElement,
     captureMode: RNSharedElementCaptureMode,
-    cacheKey: string
+    hierarchyCapturePixelBudget: number,
+    cacheKey: string,
   ) {
     this.domNode = domNode;
     this.isParent = isParent;
     this.ancestorDomNode = ancestorDomNode;
     this.captureMode = captureMode;
+    this.hierarchyCapturePixelBudget = hierarchyCapturePixelBudget;
     this.cacheKey = cacheKey;
   }
 
@@ -140,7 +140,7 @@ export class RNSharedElementNode {
     const style = new RNSharedElementStyle(
       layout,
       // @ts-ignore
-      window.getComputedStyle(element, null)
+      window.getComputedStyle(element, null),
     );
 
     // console.debug("Style fetched: ", style);
@@ -181,7 +181,7 @@ export class RNSharedElementNode {
     const content = new RNSharedElementContent(
       element,
       size,
-      this.captureMode !== RNSharedElementCaptureMode.Chrome
+      this.captureMode !== RNSharedElementCaptureMode.Chrome,
     );
 
     // console.debug("Content fetched: ", content);

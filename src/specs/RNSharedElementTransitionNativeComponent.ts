@@ -35,6 +35,8 @@ import type {
  *  - captureMode            Int32 endpoint capture policy. The default semantic
  *                           path is 0; a fixed-geometry hierarchy backdrop is 1;
  *                           style/chrome without descendant pixels is 2.
+ *  - hierarchyCapturePixelBudget Int32 optional hierarchy-only pixel ceiling.
+ *                           Zero keeps the native default.
  *  - onMeasureNode          DIRECT event (topMeasureNode); node/contentType are
  *                           plain strings (codegen event payloads don't support
  *                           string-literal unions), cast back in JS. style holds
@@ -47,6 +49,7 @@ type NodeConfig = Readonly<{
   mountGeneration: Int32;
   isParent: boolean;
   captureMode: Int32;
+  hierarchyCapturePixelBudget: Int32;
   nodeStyle: string;
 }>;
 
