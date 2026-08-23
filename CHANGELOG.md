@@ -6,7 +6,7 @@ All notable changes to this fork are documented here. This project adheres to
 `0.9.0-rc0-fabric.3` heading are inherited from upstream
 [react-native-shared-element](https://github.com/IjzerenHein/react-native-shared-element).
 
-## [Unreleased]
+## [0.9.0-rc0-fabric.12] - 2026-08-22
 
 ### Added
 
