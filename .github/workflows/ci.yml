@@ -9,10 +9,13 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   package:
     name: Expo 57 / RN 0.86 package contract
-    runs-on: [self-hosted, linux, x64, ci, ci-runner-01]
+    runs-on: [self-hosted, ci-fresh]
     steps:
       - uses: actions/checkout@v4
 
