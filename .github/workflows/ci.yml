@@ -15,7 +15,7 @@ permissions:
 jobs:
   package:
     name: Expo 57 / RN 0.86 package contract
-    runs-on: [self-hosted, ci-fresh]
+    runs-on: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/fabric-port' && '["self-hosted","ci-main-02"]' || '["self-hosted","ci-fresh"]') }}
     steps:
       - uses: actions/checkout@v4
 
