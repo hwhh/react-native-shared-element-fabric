@@ -1,24 +1,72 @@
 name: Publish private package
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_run:
+    workflows: [Release tag signal]
+    types: [completed]
 
 concurrency:
-  group: publish-${{ github.ref }}
+  group: publish-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    name: Verify release signal ${{ github.event.workflow_run.id }}.${{ github.event.workflow_run.run_attempt }}
+    if: >-
+      github.ref == 'refs/heads/fabric-port' &&
+      github.repository_id == '1297447025' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      (github.run_attempt == '1' || github.triggering_actor == 'hwhh')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      commit: ${{ steps.verify.outputs.commit }}
+      tag: ${{ steps.verify.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify owner tag and default-branch ancestry
+        id: verify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNAL_ID: ${{ github.event.workflow_run.id }}
+          SIGNAL_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          signal=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SIGNAL_ID/attempts/$SIGNAL_ATTEMPT")
+          jq -e '
+            .id == (env.SIGNAL_ID | tonumber) and .run_attempt == (env.SIGNAL_ATTEMPT | tonumber) and
+            .event == "push" and .status == "completed" and .conclusion == "success" and
+            .path == ".github/workflows/release-tag.yml" and
+            .repository.id == 1297447025 and .repository.private == true and .head_repository.id == .repository.id and
+            .repository.owner.id == 17745809 and .actor.id == 17745809 and .triggering_actor.id == 17745809
+          ' <<< "$signal" >/dev/null
+          tag=$(jq -er '.head_branch' <<< "$signal")
+          sha=$(jq -er '.head_sha | select(test("^[0-9a-f]{40}$"))' <<< "$signal")
+          [[ "$tag" == v* && "$tag" != */* ]]
+          git check-ref-format "refs/tags/$tag"
+          if git show-ref --verify --quiet "refs/remotes/origin/$tag"; then exit 1; fi
+          test "$(git rev-parse --verify "refs/tags/$tag^{commit}")" = "$sha"
+          git merge-base --is-ancestor "$sha" "$GITHUB_SHA"
+          printf 'commit=%s\ntag=%s\n' "$sha" "$tag" >> "$GITHUB_OUTPUT"
+
   publish:
     name: Verify and publish prerelease
-    runs-on: [self-hosted, linux, x64, ci, ci-runner-01]
+    needs: preflight
+    runs-on: [self-hosted, ci-deploy-vm-02]
+    environment: production
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.preflight.outputs.commit }}
           persist-credentials: false
 
       - uses: actions/setup-node@v4
@@ -34,8 +82,10 @@ jobs:
         run: corepack yarn install --immutable
 
       - name: Verify tag and prerelease version
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
         run: |
-          node -e 'const { version } = require("./package.json"); if (!version.includes("-") || process.env.GITHUB_REF_NAME !== `v${version}`) process.exit(1)'
+          node -e 'const { version } = require("./package.json"); if (!version.includes("-") || process.env.RELEASE_TAG !== `v${version}`) process.exit(1)'
 
       - name: Verify source, codegen, build, tests, and tarball
         run: corepack yarn verify
